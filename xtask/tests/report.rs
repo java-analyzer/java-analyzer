@@ -834,6 +834,7 @@ fn markdown_output_is_deterministic_and_matches_snapshot() {
         revision: Some("qtypxoky (eb01ba88, Spec 0017)".to_string()),
         date: Some("2026-11-22".to_string()),
         out: out1.clone(),
+        update_if_changed: false,
         strict: true,
     })
     .unwrap();
@@ -1033,4 +1034,113 @@ fn diag_conformance_section_renders_when_present_and_omits_gracefully_when_absen
     assert_eq!(code_absent, 0);
     let md_absent = fs::read_to_string(&out_absent).unwrap();
     assert!(!md_absent.contains("## 4. Diagnostic Conformance"), "{md_absent}");
+}
+
+#[test]
+fn update_if_changed_ignores_date_revision_and_timings_but_writes_on_metric_changes() {
+    let dir = scratch("update-if-changed");
+    let conf = dir.join("report.json");
+    let tests = dir.join("test-output.txt");
+    let wc = dir.join("wc");
+    let out = dir.join("CONFORMANCE.md");
+
+    write_clean_conformance(&conf);
+    write_clean_tests(&tests);
+    let demo_json = r#"{
+  "active_build_tool": "maven",
+  "active_language_level": { "release": 21, "preview": false },
+  "conflicts": [],
+  "modules": [{}],
+  "package_mismatches": [],
+  "health": {
+    "total_java_files": 14,
+    "files_with_parse_errors": 0,
+    "indexed_packages": 1,
+    "indexed_types": 24,
+    "parse_errors": []
+  }
+}"#;
+    write(&wc, "timings.tsv", "demo\t50\n");
+    write(&wc, "demo.json", demo_json);
+
+    // 1) Initial run when `--out` does not exist yet writes the file.
+    let code1 = cli::run(args(&[
+        "report",
+        "--conformance",
+        conf.to_str().unwrap(),
+        "--workspace-corpus",
+        wc.to_str().unwrap(),
+        "--test-output",
+        tests.to_str().unwrap(),
+        "--clippy-status",
+        "pass",
+        "--revision",
+        "aaaa1111 (old)",
+        "--date",
+        "2026-11-22",
+        "--out",
+        out.to_str().unwrap(),
+        "--update-if-changed",
+    ]));
+    assert_eq!(code1, 0);
+    let initial_md = fs::read_to_string(&out).unwrap();
+    assert!(initial_md.contains("**Date:** 2026-11-22"));
+    assert!(initial_md.contains("**50 ms** total"));
+
+    // 2) Re-running with a different Date, Revision, and 25x slower timing (1,250 ms)
+    //    must NOT overwrite `--out` because actual conformance data is identical.
+    write(&wc, "timings.tsv", "demo\t1250\n");
+    let code2 = cli::run(args(&[
+        "report",
+        "--conformance",
+        conf.to_str().unwrap(),
+        "--workspace-corpus",
+        wc.to_str().unwrap(),
+        "--test-output",
+        tests.to_str().unwrap(),
+        "--clippy-status",
+        "pass",
+        "--revision",
+        "bbbb2222 (new)",
+        "--date",
+        "2026-11-27",
+        "--out",
+        out.to_str().unwrap(),
+        "--update-if-changed",
+    ]));
+    assert_eq!(code2, 0);
+    let after_noop = fs::read_to_string(&out).unwrap();
+    assert_eq!(
+        after_noop, initial_md,
+        "ephemeral date/revision/timing changes must not rewrite CONFORMANCE.md"
+    );
+
+    // 3) Changing an actual metric (indexed_types: 24 -> 25) MUST overwrite `--out`
+    //    with the fresh Date, Revision, and Timing.
+    write(&wc, "demo.json", &demo_json.replace("\"indexed_types\": 24", "\"indexed_types\": 25"));
+    let code3 = cli::run(args(&[
+        "report",
+        "--conformance",
+        conf.to_str().unwrap(),
+        "--workspace-corpus",
+        wc.to_str().unwrap(),
+        "--test-output",
+        tests.to_str().unwrap(),
+        "--clippy-status",
+        "pass",
+        "--revision",
+        "cccc3333 (metric-change)",
+        "--date",
+        "2026-11-28",
+        "--out",
+        out.to_str().unwrap(),
+        "--update-if-changed",
+    ]));
+    assert_eq!(code3, 0);
+    let updated_md = fs::read_to_string(&out).unwrap();
+    assert!(updated_md.contains("**Date:** 2026-11-28"), "{updated_md}");
+    assert!(updated_md.contains("cccc3333 (metric-change)"), "{updated_md}");
+    assert!(updated_md.contains("**25 indexed types**"), "{updated_md}");
+    assert!(updated_md.contains("**1,250 ms** total"), "{updated_md}");
+    assert!(report::has_substantive_changes(&initial_md, &updated_md));
 }

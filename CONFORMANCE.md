@@ -1,8 +1,8 @@
 # Java Analyzer Conformance & Verification Report
 
-**Date:** 2026-11-22  
-**Workspace Revision:** `kqwywxpr (de61b2e4, feature(testing): Create conformance test suit runner)`  
-**Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **35,052 Java files**.
+**Date:** 2026-11-27  
+**Workspace Revision:** `puxlyvpt (e174893a, docs(spec): add Dagger CI and release spec 0023)`  
+**Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **35,089 Java files**.
 
 ---
 
@@ -12,21 +12,31 @@ Verified with `cargo clippy --workspace --all-targets -- -D warnings` (pass — 
 
 | Crate | Test Suite | Passed | Failed | Ignored |
 |---|---|---:|---:|---:|
-| `hir` | Unit tests (src/lib.rs) | 28 | 0 | 0 |
-| `ide` | Unit tests (src/lib.rs) | 18 | 0 | 0 |
-| `java-analyzer` | Unit tests (src/lib.rs) | 47 | 0 | 0 |
+| `hir` | Unit tests (src/lib.rs) | 80 | 0 | 0 |
+| `ide` | Unit tests (src/lib.rs) | 37 | 0 | 0 |
+| `java-analyzer` | Unit tests (src/lib.rs) | 69 | 0 | 0 |
+| `java-analyzer` | `cli` | 4 | 0 | 0 |
+| `java-analyzer` | `lsp_classpath` | 1 | 0 | 0 |
 | `java-analyzer` | `lsp_diagnostics` | 5 | 0 | 0 |
 | `java-analyzer` | `lsp_document_symbols` | 3 | 0 | 0 |
+| `java-analyzer` | `lsp_generics_inference` | 2 | 0 | 0 |
 | `java-analyzer` | `lsp_goto_definition` | 5 | 0 | 0 |
+| `java-analyzer` | `lsp_hierarchy` | 4 | 0 | 0 |
 | `java-analyzer` | `lsp_hover` | 4 | 0 | 0 |
+| `java-analyzer` | `lsp_module_scoping` | 2 | 0 | 0 |
+| `java-analyzer` | `lsp_nullability` | 1 | 0 | 0 |
 | `java-analyzer` | `workspace_fixtures` | 7 | 0 | 0 |
 | `syntax` | Unit tests (src/lib.rs) | 14 | 0 | 0 |
 | `syntax` | `lexer_fixtures` | 1 | 0 | 0 |
 | `syntax` | `parser_fixtures` | 3 | 0 | 0 |
 | `syntax` | `parser_robustness` | 7 | 0 | 0 |
+| `xtask` | `bench` | 11 | 0 | 0 |
+| `xtask` | `cli` | 7 | 0 | 0 |
 | `xtask` | `conformance` | 19 | 0 | 0 |
-| `xtask` | `report` | 9 | 0 | 0 |
-| **Total** | | **170** | **0** | **0** |
+| `xtask` | `diag_conformance` | 6 | 0 | 0 |
+| `xtask` | `release` | 5 | 0 | 0 |
+| `xtask` | `report` | 12 | 0 | 0 |
+| **Total** | | **309** | **0** | **0** |
 
 ---
 
@@ -54,23 +64,23 @@ Executed across 5 corpora (**15,035 Java files**, **15,030 conforming**).
 
 ## 3. Workspace Structure & Indexing Corpus (`mise run workspace-corpus`)
 
-Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,017 Java files**, **31,846 indexed types**, **0 conflicts**, **45,274 ms** total).
+Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,054 Java files**, **31,971 indexed types**, **0 conflicts**, **6,730 ms** total).
 
 | Repository | Build | Release | Modules | Files | Types | Parse Errors | Pkg Mismatches | Conflicts | Time (ms) |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| `commons-lang` | maven | Java 8 | 1 | 645 | 1,214 | 0 | 0 | 0 | 1,894 |
-| `gson` | maven | Java 8 | 7 | 268 | 736 | 2 | 0 | 0 | 763 |
-| `junit-framework` | gradle | Java 27 | 37 | 1,809 | 3,904 | 0 | 1 | 0 | 3,923 |
-| `ant-ivy` | ant | Java 8 | 17 | 667 | 865 | 0 | 0 | 0 | 1,925 |
-| `ant` | ant | Java 8 | 12 | 1,338 | 1,820 | 1 | 0 | 0 | 3,374 |
-| `tomcat` | ant | Java 25 | 8 | 3,281 | 5,801 | 0 | 0 | 0 | 8,357 |
-| `bach` | none | Java 27 | 4 | 27 | 32 | 0 | 0 | 0 | 80 |
-| `jbang-catalog` | none | Java 27 | 3 | 14 | 24 | 0 | 0 | 0 | 57 |
-| `checkstyle` | maven | Java 21 | 1 | 3,705 | 5,728 | 0 | 5 | 0 | 6,279 |
-| `jackson-core` | maven | Java 27 | 2 | 469 | 631 | 0 | 0 | 0 | 1,015 |
-| `error-prone` | maven | Java 27 | 8 | 2,101 | 2,849 | 0 | 120 | 0 | 4,522 |
-| `jfx` | gradle | Java 27 | 59 | 5,693 | 8,242 | 0 | 1 | 0 | 13,085 |
-| **Total** | | | **159** | **20,017** | **31,846** | **3** | **127** | **0** | **45,274** |
+| `commons-lang` | maven | Java 8 | 1 | 646 | 1,215 | 0 | 0 | 0 | 417 |
+| `gson` | maven | Java 8 | 7 | 268 | 736 | 2 | 0 | 0 | 129 |
+| `junit-framework` | gradle | Java 27 | 37 | 1,814 | 3,910 | 0 | 1 | 0 | 409 |
+| `ant-ivy` | ant | Java 8 | 17 | 667 | 865 | 0 | 0 | 0 | 285 |
+| `ant` | ant | Java 8 | 12 | 1,338 | 1,820 | 1 | 0 | 0 | 498 |
+| `tomcat` | ant | Java 25 | 8 | 3,299 | 5,868 | 0 | 0 | 0 | 1,213 |
+| `bach` | none | Java 27 | 4 | 27 | 32 | 0 | 0 | 0 | 4 |
+| `jbang-catalog` | none | Java 27 | 3 | 14 | 24 | 0 | 0 | 0 | 7 |
+| `checkstyle` | maven | Java 21 | 1 | 3,705 | 5,728 | 0 | 5 | 0 | 731 |
+| `jackson-core` | maven | Java 27 | 2 | 472 | 636 | 0 | 0 | 0 | 196 |
+| `error-prone` | maven | Java 27 | 8 | 2,111 | 2,895 | 0 | 120 | 0 | 532 |
+| `jfx` | gradle | Java 27 | 59 | 5,693 | 8,242 | 0 | 1 | 0 | 2,309 |
+| **Total** | | | **159** | **20,054** | **31,971** | **3** | **127** | **0** | **6,730** |
 
 ### Unexpected Findings
 
@@ -86,3 +96,13 @@ None.
 - **checkstyle** (`package_mismatch`, 2 matches under `src/xdocs-examples/resources/com/puppycrawl/tools/checkstyle/checks/coding/packagedeclaration/`): Intentional documentation example fixtures with non-matching package declarations.
 - **junit-framework** (`package_mismatch`, `platform-tooling-support-tests/projects/reflection-tests/src/test/java/ReflectionTestCase.java`): Standalone reflection test fixture placed at the root of src/test/java/.
 - **jfx** (`package_mismatch`, `modules/javafx.base/src/main/version-info/VersionInfo.java`): Generated version-info template stored outside the standard package directory hierarchy.
+
+---
+
+## 4. Diagnostic Conformance (`cargo xtask diag-conformance`)
+
+Evaluated phase `syntax` across **56 negative case(s)** (**108 expected**, **171 emitted** diagnostics).
+
+| Phase | Cases | Line Match Exact / ±1 | Category Parity | UX Lint Pass | Cascade Noise Ratio |
+|---|---:|---:|---:|---:|---:|
+| `syntax` | 56 | 72.2% / 77.8% | 75.0% | 100.0% | 1.79 |

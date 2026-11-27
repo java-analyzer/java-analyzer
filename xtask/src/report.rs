@@ -54,6 +54,9 @@ pub struct ReportArgs {
     /// Output Markdown path
     #[usage(long, value_name = "PATH", default = "target/conformance/CONFORMANCE.md")]
     pub out: PathBuf,
+    /// Only overwrite `--out` when substantive conformance metrics changed (ignoring date, revision, and timings)
+    #[usage(long)]
+    pub update_if_changed: bool,
     /// Exit 1 if clippy/tests failed or any unexpected findings exist
     #[usage(long)]
     pub strict: bool,
@@ -71,6 +74,7 @@ impl Default for ReportArgs {
             revision: None,
             date: None,
             out: PathBuf::from("target/conformance/CONFORMANCE.md"),
+            update_if_changed: false,
             strict: false,
         }
     }
@@ -1350,15 +1354,99 @@ pub fn run(args: &ReportArgs) -> i32 {
     }
 
     let markdown = report.render_markdown();
-    if let Err(err) = fs::write(&args.out, markdown) {
-        eprintln!("error: cannot write {}: {err}", args.out.display());
-        return 1;
+    let should_write = if args.update_if_changed && args.out.is_file() {
+        match fs::read_to_string(&args.out) {
+            Ok(existing) => has_substantive_changes(&existing, &markdown),
+            Err(_) => true,
+        }
+    } else {
+        true
+    };
+
+    if should_write {
+        if let Err(err) = fs::write(&args.out, markdown) {
+            eprintln!("error: cannot write {}: {err}", args.out.display());
+            return 1;
+        }
+        println!("report written to {}", args.out.display());
+    } else {
+        println!(
+            "report unchanged (no substantive conformance changes in {})",
+            args.out.display()
+        );
     }
 
-    println!("report written to {}", args.out.display());
     if args.strict && report.strict_failed() {
         eprintln!("error: strict verification failed");
         return 1;
     }
     0
+}
+
+/// Returns `true` when `candidate_md` differs from `existing_md` in substantive conformance data
+/// (ignoring `**Date:**`, `**Workspace Revision:**`, and `workspace-corpus` millisecond timings).
+#[must_use]
+pub fn has_substantive_changes(existing_md: &str, candidate_md: &str) -> bool {
+    normalize_markdown_for_diff(existing_md) != normalize_markdown_for_diff(candidate_md)
+}
+
+fn normalize_markdown_for_diff(md: &str) -> String {
+    let mut out = String::with_capacity(md.len());
+    let mut in_workspace_table = false;
+
+    for raw_line in md.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with("**Date:**") || trimmed.starts_with("**Workspace Revision:**") {
+            continue;
+        }
+
+        if trimmed.starts_with("Executed `java-analyzer inspect --json --show-errors` across ") {
+            out.push_str(&strip_total_ms_clause(trimmed));
+            out.push('\n');
+            continue;
+        }
+
+        if trimmed.starts_with("| Repository | Build | Release |")
+            && trimmed.ends_with("Time (ms) |")
+        {
+            in_workspace_table = true;
+            out.push_str(&strip_last_table_cell(trimmed));
+            out.push('\n');
+            continue;
+        }
+
+        if in_workspace_table {
+            if trimmed.starts_with('|') && trimmed.ends_with('|') {
+                out.push_str(&strip_last_table_cell(trimmed));
+                out.push('\n');
+                continue;
+            }
+            in_workspace_table = false;
+        }
+
+        out.push_str(raw_line.trim_end());
+        out.push('\n');
+    }
+
+    out
+}
+
+fn strip_total_ms_clause(line: &str) -> String {
+    if let Some((prefix, rest)) = line.rsplit_once(", **")
+        && let Some(num_part) = rest.strip_suffix(" ms** total).")
+        && !num_part.is_empty()
+        && num_part.bytes().all(|b| b.is_ascii_digit() || b == b',')
+    {
+        return format!("{prefix}).");
+    }
+    line.to_string()
+}
+
+fn strip_last_table_cell(line: &str) -> String {
+    if let Some(without_trailing_bar) = line.strip_suffix('|')
+        && let Some((before_last_cell, _)) = without_trailing_bar.rsplit_once('|')
+    {
+        return format!("{before_last_cell}|");
+    }
+    line.to_string()
 }

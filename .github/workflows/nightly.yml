@@ -46,11 +46,24 @@ jobs:
           echo "Current HEAD: $GITHUB_SHA"
           echo "Last nightly: ${last_sha:-<none>}"
 
-          if [ -n "$last_sha" ] && [ "$last_sha" = "$GITHUB_SHA" ]; then
+          if [ -z "$last_sha" ]; then
+            echo "No previous nightly release found; proceeding with nightly build."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$last_sha" = "$GITHUB_SHA" ]; then
             echo "No new commits since last nightly ($last_sha); skipping."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          non_report_changes="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${last_sha}...${GITHUB_SHA}" --jq '[.files[]?.filename | select(. != "CONFORMANCE.md")] | length' 2>/dev/null || echo 1)"
+          if [ "$non_report_changes" = "0" ]; then
+            echo "Only CONFORMANCE.md changed since last nightly ($last_sha..$GITHUB_SHA); skipping."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
           else
-            echo "New commits detected; proceeding with nightly build."
+            echo "$non_report_changes non-report file(s) changed since last nightly; proceeding."
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -61,13 +74,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate conformance report via Dagger
+        uses: dagger/dagger-for-github@v8
+        env:
+          EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - uses: jdx/mise-action@v2
-      - name: Run strict conformance report
-        run: mise run conformance-report --strict
+          version: 'v0.21.12'
+          verb: call
+          args: conformance-report --revision=${{ github.sha }} export --path=target/conformance
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+      - name: Publish conformance summary
+        if: always()
+        run: |
+          if [ -f target/conformance/CONFORMANCE.md ]; then
+            cat target/conformance/CONFORMANCE.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload conformance artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -75,8 +96,34 @@ jobs:
           name: nightly-conformance
           path: |
             target/conformance/CONFORMANCE.md
-            target/workspace-corpus/*.json
+            target/conformance/report.json
+            target/conformance/diagnostics.json
+            target/conformance/workspace-corpus/*
           if-no-files-found: warn
+      - name: Enforce strict conformance verdict
+        uses: dagger/dagger-for-github@v8
+        env:
+          EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
+        with:
+          version: 'v0.21.12'
+          verb: call
+          args: conformance-report --strict --revision=${{ github.sha }}
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+      - name: Refresh CONFORMANCE.md on main when metrics changed
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          cp target/conformance/repo-root/CONFORMANCE.md CONFORMANCE.md
+          if git diff --quiet -- CONFORMANCE.md; then
+            echo "No substantive conformance metric changes; leaving CONFORMANCE.md untouched."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add CONFORMANCE.md
+          git commit -m $'docs(conformance): refresh CONFORMANCE.md\n\nChangelog: ignore'
+          git pull --rebase origin main
+          git push origin HEAD:main
 
   release-nightly:
     name: Promote Rolling Nightly Prerelease

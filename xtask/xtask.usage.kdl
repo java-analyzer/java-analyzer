@@ -96,6 +96,7 @@ cmd report help="Assemble unified CONFORMANCE.md from verification outputs" {
     flag --out help="Output Markdown path" default="target/conformance/CONFORMANCE.md" {
         arg <PATH>
     }
+    flag --update-if-changed help="Only overwrite `--out` when substantive conformance metrics changed (ignoring date, revision, and timings)"
     flag --strict help="Exit 1 if clippy/tests failed or any unexpected findings exist"
     flag "-h --help" help="Print help" action=help builtin=#true
 }
