@@ -2,6 +2,7 @@
 //! See `docs/specs/0017-automated-conformance-reporting.md`.
 
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     fmt, fs,
     path::{Path, PathBuf},
@@ -136,7 +137,8 @@ pub fn parse_cargo_test_output(output: &str) -> Result<TestSummary, String> {
     let mut pending_suite: Option<(String, String)> = None;
 
     for (idx, raw_line) in output.lines().enumerate() {
-        let line = raw_line.trim();
+        let stripped = strip_ansi_codes(raw_line);
+        let line = stripped.trim();
         if let Some(rest) = line.strip_prefix("Running unittests ") {
             let (src, bin_path) = rest
                 .rsplit_once(" (")
@@ -215,6 +217,52 @@ fn extract_crate_from_binary(bin_path: &str) -> String {
 
 fn normalize_crate_name(raw: &str) -> String {
     raw.replace('_', "-")
+}
+
+/// Strips ANSI CSI (`ESC [`), OSC (`ESC ]`, e.g. hyperlinks), and 2-byte escape sequences.
+fn strip_ansi_codes(s: &str) -> Cow<'_, str> {
+    if !s.contains('\x1b') {
+        return Cow::Borrowed(s);
+    }
+
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\x1b' {
+            out.push(ch);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some('[') => {
+                chars.next();
+                while let Some(&c) = chars.peek() {
+                    chars.next();
+                    if ('\x40'..='\x7e').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    if c == '\x07' {
+                        break;
+                    }
+                    if c == '\x1b' {
+                        if chars.peek() == Some(&'\\') {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            Some(' '..='~') => {
+                chars.next();
+            }
+            _ => {}
+        }
+    }
+    Cow::Owned(out)
 }
 
 fn parse_test_counts(counts: &str, line_no: usize) -> Result<(usize, usize, usize), String> {

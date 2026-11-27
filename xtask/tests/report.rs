@@ -209,6 +209,56 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     assert!(md.contains("| **Total** | | **80** | **2** | **2** |"));
 }
 
+#[test]
+fn parses_ansi_colored_cargo_test_output() {
+    // Reproduces CI output under CARGO_TERM_COLOR=always (colored Cargo headers,
+    // OSC-8 terminal hyperlinks, and colored libtest ok/FAILED statuses).
+    let raw = concat!(
+        "\x1b[1m\x1b[92m   Compiling\x1b[0m hir v0.1.0 (/work/crates/hir)\n",
+        "\x1b[1m\x1b[92m    Finished\x1b[0m `test` profile [unoptimized + debuginfo] target(s) in 39.40s\n",
+        "\x1b[1m\x1b[92m     Running\x1b[0m unittests src/lib.rs (target/debug/build/hir/16c029484be9fda4/out/hir-16c029484be9fda4)\n",
+        "\n",
+        "running 80 tests\n",
+        "test tests::one ... \x1b[32mok\x1b[0m\n",
+        "\n",
+        "test result: \x1b[32mok\x1b[0m. 80 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s\n",
+        "\n",
+        "\x1b[1m\x1b[92m     Running\x1b[0m \x1b]8;;file:///work/crates/java-analyzer/tests/lsp_hover.rs\x1b\\tests/lsp_hover.rs\x1b]8;;\x1b\\ (target/debug/deps/lsp_hover-fd834818511c6227)\n",
+        "\n",
+        "running 4 tests\n",
+        "\n",
+        "test result: \x1b[31mFAILED\x1b[0m. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n",
+        "\n",
+        "\x1b[1m\x1b[92m   Doc-tests\x1b[0m syntax\n",
+        "\n",
+        "running 2 tests\n",
+        "\n",
+        "test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n",
+    );
+
+    let summary = report::parse_cargo_test_output(raw).unwrap();
+    assert_eq!(summary.suites.len(), 3);
+
+    assert_eq!(summary.suites[0].krate, "hir");
+    assert_eq!(summary.suites[0].suite, "Unit tests (src/lib.rs)");
+    assert_eq!(summary.suites[0].passed, 80);
+    assert_eq!(summary.suites[0].failed, 0);
+
+    assert_eq!(summary.suites[1].krate, "hir");
+    assert_eq!(summary.suites[1].suite, "lsp_hover");
+    assert_eq!(summary.suites[1].passed, 4);
+    assert_eq!(summary.suites[1].failed, 1);
+
+    assert_eq!(summary.suites[2].krate, "syntax");
+    assert_eq!(summary.suites[2].suite, "Doc-tests");
+    assert_eq!(summary.suites[2].passed, 2);
+    assert_eq!(summary.suites[2].ignored, 1);
+
+    assert_eq!(summary.total_passed, 86);
+    assert_eq!(summary.total_failed, 1);
+    assert_eq!(summary.total_ignored, 1);
+}
+
 // ---- 3. report.json ingestion ----
 
 #[test]
