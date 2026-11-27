@@ -8,7 +8,7 @@ Prior to `v1.0.0`, minor `0.x.0` milestones track cohesive user-facing capabilit
 
 | Milestone | Theme | Specs & Deliverables | Status |
 |-----------|-------|----------------------|--------|
-| **`v0.1.0`** | **Core Semantic Engine & Fast Navigation** | **0001–0009** (done), **0017–0018** (done), **0020 Phase A** (done), **0021 Phase 1** (done), **0022** (done), Zed/VSCode/Neovim/Helix clients | Ready to tag |
+| **`v0.1.0`** | **Core Semantic Engine & Fast Navigation** | **0001–0009** (done), **0017–0018** (done), **0020 Phase A** (done), **0021 Phase 1** (done), **0022** (done), Zed/VSCode/Neovim/Helix clients | Released |
 | **`v0.2.0`** | **Authoring Essentials & Public Docs Portal** | **0010** (Code Completion + auto-import), **0011** (References, Highlight, Workspace Symbols, Rename), **0019** (Astro/Starlight GitHub Pages site & Diátaxis docs) | Planned |
 | **`v0.3.0`** | **Live Typechecking, Null-Safety & Quick-Fixes** | **0012** (Semantic Diagnostics, Quick-Fix Code Actions, New Java Type Templates), **0020 Phase B** (Semantic Diagnostic Conformance), **0021 Phase 2** (Null-Safety Inspections) | Planned |
 | **`v0.4.0`** | **Rich Editor Ergonomics** | **0013** (`signatureHelp`, `inlayHint` for `var`/chains/params, `semanticTokens/full`, `foldingRange`) | Planned |
