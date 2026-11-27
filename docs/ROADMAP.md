@@ -2,6 +2,8 @@
 
 ## Pre-1.0 Versioning & Stability Policy
 
+> See **[comparison.md](comparison.md)** for a side-by-side matrix comparing `java-analyzer` (`v0.1` shipped vs. `v0.2`–`v0.6` planned) against Eclipse `jdtls`, Oracle/NetBeans `nbls`, `jls`, and JetBrains' IntelliJ Server.
+
 Prior to `v1.0.0`, minor `0.x.0` milestones track cohesive user-facing capability tiers. Until `v1.0.0` readiness:
 - **Clean evolution over legacy shims:** `.java-analyzer.toml`, `javafmt.toml`, and CLI schemas may evolve cleanly across `0.x` releases without carrying backwards-compatibility shims; formal config/CLI backwards-compatibility guarantees begin at **`v1.0.0`**.
 - **Independent formatter packaging:** Because `crates/java-fmt` depends solely on `crates/syntax` (zero Salsa/HIR coupling), `java-fmt` and its drop-in CLI binaries ship in lockstep with workspace releases starting in `v0.5.0` (or earlier if pulled forward).
@@ -105,7 +107,7 @@ flowchart LR
   - `textDocument/references`, `textDocument/documentHighlight`, `workspace/symbol`.
   - Safe `textDocument/prepareRename` and `textDocument/rename` across files (respecting shadowing and overrides).
 - **Spec 0019 — Statically Generated GitHub Pages Site & Documentation** `[v0.2.0]` *(Accepted in [0019-github-pages-site-and-documentation.md](specs/0019-github-pages-site-and-documentation.md))*
-  - Astro + Starlight static site with a 3-pillar landing page (what it is, why consider it, how to start using it), [Diátaxis](https://diataxis.fr/) end-user documentation (`Tutorials`, `How-to Guides`, `Reference`, `Explanation`), a dedicated `Contributors` section, auto-synced canonical reports/specs (`CONFORMANCE.md`, `BENCHMARKS.md`, interactive Vega-Lite `/benchmarks/report/`, `ROADMAP.md`, `docs/specs/*.md`), and GitHub Actions Pages deployment.
+  - Astro + Starlight static site with a 3-pillar landing page (what it is, why consider it, how to start using it), [Diátaxis](https://diataxis.fr/) end-user documentation (`Tutorials`, `How-to Guides`, `Reference`, `Explanation`), a dedicated `Contributors` section, auto-synced canonical reports/specs (`CONFORMANCE.md`, `BENCHMARKS.md`, interactive Vega-Lite `/benchmarks/report/`, `ROADMAP.md`, `docs/comparison.md`, `docs/specs/*.md`), and GitHub Actions Pages deployment.
 - **Spec 0012 (+ Spec 0020 Phase B & Spec 0021 Phase 2) — Semantic & Nullability Diagnostics, Quick-Fixes & Type Templates** `[v0.3.0]`
   - Semantic diagnostics: unresolved types/symbols, type mismatches, unused imports/locals, unimplemented abstract methods, invalid `@Override` (`javac`-familiar headlines + `rustc`-style spans, related info, and `help:` hints, verified by **Spec 0020 Phase B** Tier 1 snapshots & Tier 2 `diag-conformance --phase all`).
   - **Spec 0021 Phase 2** null-safety inspections: nullable dereference, null return in `@NullMarked` scope, nullable argument to non-null parameter, and override nullability mismatches.

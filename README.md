@@ -44,6 +44,8 @@ LSP should not get in your way by requiring you to lay out your project in a spe
 [Rust Analyzer][1] has been a great success in the Rust community and I have always been facinated by their architectue.
 This project has been born from the quriosity and a wish to offer a similar developer experience for Java developers.
 
+For a detailed capability matrix comparing `java-analyzer` with Eclipse `jdtls`, Oracle/NetBeans `nbls`, `georgewfraser/java-language-server`, and JetBrains' IntelliJ Server across LSP features, refactorings, build tools, formatting, and debugging, see **[docs/comparison.md](docs/comparison.md)** (and **[BENCHMARKS.md](BENCHMARKS.md)** for measured performance).
+
 
 [1]: https://rust-analyzer.github.io/
 [2]: https://github.com/eclipse-jdtls/eclipse.jdt.ls

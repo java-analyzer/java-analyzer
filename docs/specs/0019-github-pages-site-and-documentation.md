@@ -25,12 +25,12 @@ This spec defines the architecture, information design, and publishing pipeline 
    - Strictly grounded in shipped, verifiable capabilities (never speculative future features):
      - **Tutorials** *(learning-oriented)*: Hands-on, step-by-step lessons (e.g. installing `java-analyzer` and analyzing a first zero-config Java project; working with a multi-module build-tool workspace).
      - **How-to Guides** *(task-oriented)*: Focused practical recipes — configuring editors (Zed, VSCode, Neovim, Helix, Emacs), customizing source roots/JDKs/dependencies with `.java-analyzer.toml`, and diagnosing workspace layout with `java-analyzer inspect` / `configure`.
-     - **Reference** *(information-oriented)*: Authoritative technical lookup — `.java-analyzer.toml` schema, CLI commands & flags, shipped LSP capabilities & editor settings matrix, Java parser conformance (`CONFORMANCE.md`), and LSP benchmarks (`BENCHMARKS.md`, `charts/*.svg`, and hosted interactive Vega-Lite report at `/benchmarks/report/`).
+     - **Reference** *(information-oriented)*: Authoritative technical lookup — `.java-analyzer.toml` schema, CLI commands & flags, shipped LSP capabilities & editor settings matrix, Java LSP ecosystem comparison (`docs/COMPARISON.md`), Java parser conformance (`CONFORMANCE.md`), and LSP benchmarks (`BENCHMARKS.md`, `charts/*.svg`, and hosted interactive Vega-Lite report at `/benchmarks/report/`).
      - **Explanation** *(understanding-oriented)*: Conceptual deep-dives — why a native Rust Java LSP, how zero-config workspace & binary classpath discovery work, and the 4-layer `rowan` + `salsa` architecture.
 3. **Dedicated Contributors Section**:
    - Clearly separated from end-user docs: contributor onboarding & workflow (`mise`, `jj`, TDD, verification gate), running `xtask` conformance & benchmark suites, the auto-synced **Roadmap** (`docs/ROADMAP.md`), and the browsable **Specifications** library (`docs/specs/*.md`).
 4. **Single Source of Truth (No Drifting Copies)**:
-   - Canonical repo documents (`docs/ROADMAP.md`, `docs/specs/*.md`, `CONFORMANCE.md`, `BENCHMARKS.md`, `charts/*.svg`, and `results.json`) remain authoritative in Git and are ingested/transformed automatically at site build time into gitignored build inputs.
+   - Canonical repo documents (`docs/ROADMAP.md`, `docs/COMPARISON.md`, `docs/specs/*.md`, `CONFORMANCE.md`, `BENCHMARKS.md`, `charts/*.svg`, and `results.json`) remain authoritative in Git and are ingested/transformed automatically at site build time into gitignored build inputs.
 5. **Zero-Friction Local Dev & CI Deployment**:
    - Local `mise` tasks (`site-install`, `site-sync`, `site-dev`, `site-build`, `site-check`) for live preview, static production build, and broken-link/asset validation.
    - Canonical public URL at **`https://java-analyzer.github.io/`** (`SITE_URL=https://java-analyzer.github.io`, `SITE_BASE=/`) hosted under the `java-analyzer` GitHub organization (`java-analyzer/java-analyzer.github.io`), while keeping `SITE_URL` / `SITE_BASE` env-configurable so subpath previews and future custom domains work without structural changes.
@@ -90,6 +90,7 @@ site/
         │   ├── configuration.md
         │   ├── cli.md
         │   ├── lsp-capabilities.md
+        │   ├── comparison.md     # Synced (gitignored) from docs/COMPARISON.md
         │   ├── conformance.md    # Synced (gitignored) from CONFORMANCE.md
         │   └── benchmarks.md     # Synced (gitignored) from BENCHMARKS.md
         ├── explanation/          # Diátaxis: Understanding-oriented
@@ -103,13 +104,13 @@ site/
             └── specs/            # Synced (gitignored) from docs/specs/*.md + generated index
 ```
 
-Synced files (`src/content/docs/contributors/specs/`, `src/content/docs/contributors/roadmap.md`, `src/content/docs/reference/benchmarks.md`, `src/content/docs/reference/conformance.md`, `public/charts/`, `public/benchmarks/`) are **generated at build time and gitignored** so the repo never carries duplicate copies.
+Synced files (`src/content/docs/contributors/specs/`, `src/content/docs/contributors/roadmap.md`, `src/content/docs/reference/comparison.md`, `src/content/docs/reference/benchmarks.md`, `src/content/docs/reference/conformance.md`, `public/charts/`, `public/benchmarks/`) are **generated at build time and gitignored** so the repo never carries duplicate copies.
 
 ### 2. Content Sync & Link-Rewriting Contract (`site/scripts/sync-docs.mjs`)
 
 The pre-build sync script must be deterministic, idempotent, and zero-dependency (Node ESM `node:fs`/`node:path`):
 
-1. **Frontmatter injection**: Extract the leading `# Title` from synced Markdown files (`docs/specs/*.md`, `docs/ROADMAP.md`, `BENCHMARKS.md`, `CONFORMANCE.md`) into YAML frontmatter (`title`, `description`, and sidebar status badge for specs), stripping the duplicate H1.
+1. **Frontmatter injection**: Extract the leading `# Title` from synced Markdown files (`docs/specs/*.md`, `docs/ROADMAP.md`, `docs/COMPARISON.md`, `BENCHMARKS.md`, `CONFORMANCE.md`) into YAML frontmatter (`title`, `description`, and sidebar status badge for specs), stripping the duplicate H1.
 2. **GitHub Alert compatibility**: Convert GitHub-flavored admonitions (`> [!NOTE]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!TIP]`) into Starlight aside syntax (`:::note`, `:::caution`, `:::tip`).
 3. **Link & asset rewriting**:
    - Rewrite `charts/<name>.svg` references in `BENCHMARKS.md` to respect `SITE_BASE`.
