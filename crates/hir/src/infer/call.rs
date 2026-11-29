@@ -323,7 +323,7 @@ impl<'a> InferCtx<'a> {
         }
     }
 
-    pub(super) fn infer_new_expr(&mut self, expr: &SyntaxNode, expected: Option<&Ty>) -> Ty {
+    pub(crate) fn infer_new_expr(&mut self, expr: &SyntaxNode, expected: Option<&Ty>) -> Ty {
         let Some(type_node) = expr.children().find(|n| is_type_node(n.kind())) else {
             return Ty::Unknown;
         };
@@ -452,7 +452,7 @@ impl<'a> InferCtx<'a> {
 
     // ---- Target type derivation ----
 
-    pub(super) fn expected_target_type(&mut self, expr: &SyntaxNode) -> Option<Ty> {
+    pub(crate) fn expected_target_type(&mut self, expr: &SyntaxNode) -> Option<Ty> {
         let mut child = expr.clone();
         let mut parent = expr.parent()?;
 
@@ -545,48 +545,173 @@ impl<'a> InferCtx<'a> {
                 let arg_idx = parent
                     .children()
                     .position(|n| n.text_range() == child.text_range())?;
-                let call_node = parent.parent()?;
-                match call_node.kind() {
-                    METHOD_CALL_EXPR => {
-                        let expected_ret = self.expected_target_type(&call_node);
-                        let info = self.infer_method_call(&call_node, expected_ret.as_ref())?;
-                        parameter_for_arg(&info.resolved_params, arg_idx).map(|(p, _)| p)
+                self.expected_type_in_arg_list(&parent, arg_idx)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn expected_type_in_arg_list(
+        &mut self,
+        arg_list: &SyntaxNode,
+        arg_idx: usize,
+    ) -> Option<Ty> {
+        let call_node = arg_list.parent()?;
+        let arg_nodes = collect_arg_nodes(&call_node);
+        let pre_arg_tys = self.infer_non_functional_args(&arg_nodes);
+        let query_arity = arg_nodes.len().max(arg_idx + 1);
+
+        match call_node.kind() {
+            METHOD_CALL_EXPR => {
+                let expected_ret = self.expected_target_type(&call_node);
+                if arg_idx < arg_nodes.len()
+                    && let Some(info) = self.infer_method_call(&call_node, expected_ret.as_ref())
+                {
+                    return parameter_for_arg(&info.resolved_params, arg_idx).map(|(p, _)| p);
+                }
+                let receiver = call_node.children().next()?;
+                let ref_node = call_node.children().find(|n| n.kind() == NAME_REF)?;
+                let member_name = node_ident_text(&ref_node);
+                let recv_ty = self.infer_expr(&receiver, None);
+                if matches!(recv_ty, Ty::Unknown) {
+                    return None;
+                }
+                let mut candidates = resolve::collect_method_candidates_on_ty(
+                    self.resolve_ctx(),
+                    &recv_ty,
+                    &member_name,
+                    query_arity,
+                );
+                if candidates.is_empty() {
+                    for extra in 1..=3 {
+                        candidates = resolve::collect_method_candidates_on_ty(
+                            self.resolve_ctx(),
+                            &recv_ty,
+                            &member_name,
+                            query_arity + extra,
+                        );
+                        if !candidates.is_empty() {
+                            break;
+                        }
                     }
-                    CALL_EXPR => {
-                        let expected_ret = self.expected_target_type(&call_node);
-                        let info =
-                            self.infer_unqualified_call(&call_node, expected_ret.as_ref())?;
-                        parameter_for_arg(&info.resolved_params, arg_idx).map(|(p, _)| p)
+                }
+                let winner = self.select_best_candidate(candidates, &pre_arg_tys, &arg_nodes)?;
+                let explicit_targs = self.extract_explicit_type_args(&call_node);
+                let info = self.finish_call_inference(
+                    winner,
+                    &arg_nodes,
+                    &pre_arg_tys,
+                    &explicit_targs,
+                    expected_ret.as_ref(),
+                );
+                parameter_for_arg(&info.resolved_params, arg_idx).map(|(p, _)| p)
+            }
+            CALL_EXPR => {
+                let expected_ret = self.expected_target_type(&call_node);
+                if arg_idx < arg_nodes.len()
+                    && let Some(info) =
+                        self.infer_unqualified_call(&call_node, expected_ret.as_ref())
+                {
+                    return parameter_for_arg(&info.resolved_params, arg_idx).map(|(p, _)| p);
+                }
+                let callee = call_node.children().next()?;
+                if callee.kind() != NAME_REF_EXPR {
+                    return None;
+                }
+                let ref_node = callee.children().find(|n| n.kind() == NAME_REF)?;
+                let member_name = node_ident_text(&ref_node);
+                let mut candidates = Vec::new();
+                for arity in query_arity..=query_arity + 2 {
+                    for enc_node in call_node.ancestors().skip(1) {
+                        if enc_node.kind() == NEW_EXPR
+                            && enc_node.children().any(|n| n.kind() == CLASS_BODY)
+                            && let Some(path_type) =
+                                enc_node.children().find(|n| n.kind() == PATH_TYPE)
+                        {
+                            let base_ty = self.resolve_type_node(&path_type, &enc_node);
+                            candidates.extend(resolve::collect_method_candidates_on_ty(
+                                self.resolve_ctx(),
+                                &base_ty,
+                                &member_name,
+                                arity,
+                            ));
+                        }
+                        if TypeKind::from_syntax(enc_node.kind()).is_some()
+                            && let Some(fqn) = self.type_fqn_for_decl(&enc_node)
+                        {
+                            let self_ty = self.parameterized_self_ty(&fqn);
+                            candidates.extend(resolve::collect_method_candidates_on_ty(
+                                self.resolve_ctx(),
+                                &self_ty,
+                                &member_name,
+                                arity,
+                            ));
+                        }
                     }
-                    NEW_EXPR => {
-                        let type_node = call_node.children().find(|n| is_type_node(n.kind()))?;
-                        let constructed_ty = if is_diamond_new_expr(&type_node) {
-                            let exp = self.expected_target_type(&call_node);
-                            self.infer_new_expr(&call_node, exp.as_ref())
-                        } else {
-                            self.resolve_type_node(&type_node, &call_node)
-                        };
-                        let fqn = constructed_ty.erased_fqn()?.to_string();
-                        let subst = supertype_substitution_for_ty_in_scope(
-                            self.db,
-                            &self.scope,
-                            &constructed_ty,
-                            &fqn,
-                        )
-                        .unwrap_or_default();
-                        let arg_nodes = collect_arg_nodes(&call_node);
-                        let pre_arg_tys = self.infer_non_functional_args(&arg_nodes);
-                        let ctors = resolve::collect_constructor_candidates(
+                    if candidates.is_empty() {
+                        candidates.extend(resolve::collect_top_level_method_candidates(
+                            self.resolve_ctx(),
+                            &member_name,
+                            arity,
+                        ));
+                    }
+                    if candidates.is_empty() {
+                        candidates.extend(resolve::collect_static_import_method_candidates(
+                            self.resolve_ctx(),
+                            &member_name,
+                            arity,
+                        ));
+                    }
+                    if !candidates.is_empty() {
+                        break;
+                    }
+                }
+                let winner = self.select_best_candidate(candidates, &pre_arg_tys, &arg_nodes)?;
+                let explicit_targs = self.extract_explicit_type_args(&call_node);
+                let info = self.finish_call_inference(
+                    winner,
+                    &arg_nodes,
+                    &pre_arg_tys,
+                    &explicit_targs,
+                    expected_ret.as_ref(),
+                );
+                parameter_for_arg(&info.resolved_params, arg_idx).map(|(p, _)| p)
+            }
+            NEW_EXPR => {
+                let type_node = call_node.children().find(|n| is_type_node(n.kind()))?;
+                let constructed_ty = if is_diamond_new_expr(&type_node) {
+                    let exp = self.expected_target_type(&call_node);
+                    self.infer_new_expr(&call_node, exp.as_ref())
+                } else {
+                    self.resolve_type_node(&type_node, &call_node)
+                };
+                let fqn = constructed_ty.erased_fqn()?.to_string();
+                let subst = supertype_substitution_for_ty_in_scope(
+                    self.db,
+                    &self.scope,
+                    &constructed_ty,
+                    &fqn,
+                )
+                .unwrap_or_default();
+                let mut ctors = resolve::collect_constructor_candidates(
+                    self.resolve_ctx(),
+                    &fqn,
+                    query_arity,
+                );
+                if ctors.is_empty() {
+                    for extra in 1..=2 {
+                        ctors = resolve::collect_constructor_candidates(
                             self.resolve_ctx(),
                             &fqn,
-                            arg_nodes.len(),
+                            query_arity + extra,
                         );
-                        let best = self.select_best_candidate(ctors, &pre_arg_tys, &arg_nodes)?;
-                        parameter_for_arg(&best.param_tys, arg_idx)
-                            .map(|(p, _)| subst.apply(&p))
+                        if !ctors.is_empty() {
+                            break;
+                        }
                     }
-                    _ => None,
                 }
+                let best = self.select_best_candidate(ctors, &pre_arg_tys, &arg_nodes)?;
+                parameter_for_arg(&best.param_tys, arg_idx).map(|(p, _)| subst.apply(&p))
             }
             _ => None,
         }
@@ -774,7 +899,7 @@ impl<'a> InferCtx<'a> {
         Some((info.target, info.subst))
     }
 
-    fn classify_method_ref_qualifier(&mut self, qualifier: &SyntaxNode) -> (bool, Ty) {
+    pub(crate) fn classify_method_ref_qualifier(&mut self, qualifier: &SyntaxNode) -> (bool, Ty) {
         if qualifier.kind() == PATH_TYPE || qualifier.kind() == ARRAY_TYPE {
             return (true, self.resolve_type_node(qualifier, qualifier));
         }

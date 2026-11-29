@@ -81,6 +81,19 @@ fn collect_type_annotations(attributes: &[Attribute]) -> Vec<&TypeAnnotation> {
     out
 }
 
+pub(super) fn has_deprecated_annotation(attributes: &[Attribute], cp: &ConstantPool<'_>) -> bool {
+    if attributes
+        .iter()
+        .any(|attr| matches!(attr, Attribute::Deprecated { .. }))
+    {
+        return true;
+    }
+    collect_annotations(attributes).into_iter().any(|ann| {
+        annotation_descriptor_to_fqn(cp, ann.type_index)
+            .is_some_and(|fqn| fqn == "java.lang.Deprecated")
+    })
+}
+
 pub(super) fn extract_nullness_scope(
     attributes: &[Attribute],
     cp: &ConstantPool<'_>,

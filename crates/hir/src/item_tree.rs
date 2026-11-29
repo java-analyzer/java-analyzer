@@ -19,9 +19,10 @@ use crate::{
     symbols::{
         FileSymbols, ImportDecl, ImportKind, ImportResolver, MemberKind, MemberSymbol,
         NullabilitySource, NullnessScope, ParamSummary, TypeIdentity, TypeKind, TypeSymbol,
-        extract_import_parts, extract_modifier_nullability, extract_modifier_nullness_scope,
-        extract_params, extract_type_params_and_bounds, format_params_signature, node_ident_text,
-        render_type_node, render_type_with_dims_and_nullability,
+        Visibility, extract_import_parts, extract_modifier_nullability,
+        extract_modifier_nullness_scope, extract_params, extract_type_params_and_bounds,
+        format_params_signature, node_ident_text, render_type_node,
+        render_type_with_dims_and_nullability,
     },
     ty::Nullability,
 };
@@ -36,6 +37,18 @@ pub struct AstRange {
 /// Stable, traversal-order identifier for a declaration within a file's [`AstIdMap`].
 pub type AstId = Idx<AstRange>;
 
+/// Converts an [`AstId`] into its raw `u32` index for serialization.
+#[must_use]
+pub fn ast_id_to_u32(id: AstId) -> u32 {
+    id.into_raw().into_u32()
+}
+
+/// Reconstructs an [`AstId`] from a raw `u32` obtained via [`ast_id_to_u32`].
+#[must_use]
+pub fn ast_id_from_u32(raw: u32) -> AstId {
+    AstId::from_raw(la_arena::RawIdx::from_u32(raw))
+}
+
 /// Per-file mapping from [`AstId`] to concrete source [`AstRange`]s.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AstIdMap {
@@ -46,6 +59,12 @@ impl AstIdMap {
     /// Returns the source [`AstRange`] associated with `id`.
     pub fn range(&self, id: AstId) -> AstRange {
         self.ranges[id]
+    }
+
+    /// Returns the source [`AstRange`] associated with `id`, or `None` if `id` is out of bounds.
+    pub fn get(&self, id: AstId) -> Option<AstRange> {
+        let idx = usize::try_from(id.into_raw().into_u32()).ok()?;
+        (idx < self.ranges.len()).then(|| self.ranges[id])
     }
 
     /// Finds the [`AstId`] whose selection range matches `range`, if any.
@@ -84,9 +103,11 @@ pub struct TypeItem {
     pub enclosing_type: Option<String>,
     pub kind: TypeKind,
     pub identity: TypeIdentity,
+    pub visibility: Visibility,
     pub is_static: bool,
     pub is_abstract: bool,
     pub is_final: bool,
+    pub is_deprecated: bool,
     pub nullness_scope: NullnessScope,
     pub type_params: Vec<SmolStr>,
     /// Explicit `extends` bounds per type parameter (omits parameters with no explicit bounds).
@@ -110,9 +131,12 @@ pub struct MemberItem {
     pub owner_type: Option<String>,
     pub name: SmolStr,
     pub kind: MemberKind,
+    pub visibility: Visibility,
     pub is_static: bool,
+    pub is_final: bool,
     pub is_default: bool,
     pub is_abstract: bool,
+    pub is_deprecated: bool,
     pub has_override: bool,
     pub nullness_scope: NullnessScope,
     pub decl_nullability: Option<(Nullability, NullabilitySource)>,
@@ -503,9 +527,11 @@ fn type_symbol_from_item(ty: &TypeItem, members: &Arena<MemberItem>, map: &AstId
         enclosing_type: ty.enclosing_type.clone(),
         kind: ty.kind,
         identity: ty.identity,
+        visibility: ty.visibility,
         is_static: ty.is_static,
         is_abstract: ty.is_abstract,
         is_final: ty.is_final,
+        is_deprecated: ty.is_deprecated,
         nullness_scope: ty.nullness_scope,
         type_params: ty.type_params.clone(),
         type_param_bounds: ty.type_param_bounds.clone(),
@@ -526,9 +552,12 @@ fn member_symbol_from_item(item: &MemberItem, map: &AstIdMap) -> MemberSymbol {
         owner_type: item.owner_type.clone(),
         name: item.name.clone(),
         kind: item.kind,
+        visibility: item.visibility,
         is_static: item.is_static,
+        is_final: item.is_final,
         is_default: item.is_default,
         is_abstract: item.is_abstract,
+        is_deprecated: item.is_deprecated,
         has_override: item.has_override,
         nullness_scope: item.nullness_scope,
         decl_nullability: item.decl_nullability,
@@ -559,20 +588,46 @@ fn extract_clause_types(
         .unwrap_or_default()
 }
 
-fn has_override_annotation(node: &SyntaxNode) -> bool {
-    let Some(mods) = node.children().find(|n| n.kind() == MODIFIER_LIST) else {
-        return false;
+fn has_marker_annotation(node: &SyntaxNode, simple: &str, fqn: &str) -> bool {
+    let matches_ann = |anno: &SyntaxNode| {
+        anno.children()
+            .find(|n| n.kind() == PATH)
+            .is_some_and(|p| {
+                let text = path_text(&p);
+                text == simple || text == fqn
+            })
     };
-    mods.children()
+    if let Some(mods) = node.children().find(|n| n.kind() == MODIFIER_LIST)
+        && mods
+            .children()
+            .filter(|n| n.kind() == ANNOTATION)
+            .any(|a| matches_ann(&a))
+    {
+        return true;
+    }
+    node.children()
         .filter(|n| n.kind() == ANNOTATION)
-        .any(|anno| {
-            anno.children()
-                .find(|n| n.kind() == PATH)
-                .is_some_and(|p| {
-                    let text = path_text(&p);
-                    text == "Override" || text == "java.lang.Override"
-                })
-        })
+        .any(|a| matches_ann(&a))
+}
+
+fn has_override_annotation(node: &SyntaxNode) -> bool {
+    has_marker_annotation(node, "Override", "java.lang.Override")
+}
+
+fn has_deprecated_annotation(node: &SyntaxNode) -> bool {
+    has_marker_annotation(node, "Deprecated", "java.lang.Deprecated")
+}
+
+fn lower_visibility(node: &SyntaxNode, default: Visibility) -> Visibility {
+    if has_modifier(node, PUBLIC_KW) {
+        Visibility::Public
+    } else if has_modifier(node, PROTECTED_KW) {
+        Visibility::Protected
+    } else if has_modifier(node, PRIVATE_KW) {
+        Visibility::Private
+    } else {
+        default
+    }
 }
 
 #[expect(
@@ -615,6 +670,16 @@ fn lower_type_decl(
     let is_abstract = has_modifier(node, ABSTRACT_KW)
         || matches!(kind, TypeKind::Interface | TypeKind::Annotation);
     let is_final = has_modifier(node, FINAL_KW) || kind == TypeKind::Record;
+    let default_vis = if matches!(
+        enclosing_kind,
+        Some(TypeKind::Interface | TypeKind::Annotation)
+    ) {
+        Visibility::Public
+    } else {
+        Visibility::PackagePrivate
+    };
+    let visibility = lower_visibility(node, default_vis);
+    let is_deprecated = has_deprecated_annotation(node);
     let identity = if matches!(kind, TypeKind::Interface | TypeKind::Annotation) || is_abstract {
         TypeIdentity::Unspecified
     } else {
@@ -636,9 +701,11 @@ fn lower_type_decl(
         enclosing_type: enclosing_fqn.map(str::to_string),
         kind,
         identity,
+        visibility,
         is_static,
         is_abstract,
         is_final,
+        is_deprecated,
         nullness_scope,
         type_params,
         type_param_bounds,
@@ -681,9 +748,12 @@ fn lower_type_decl(
                             owner_type: Some(qualified_name.clone()),
                             name: node_ident_text(&comp_name),
                             kind: MemberKind::RecordComponent,
+                            visibility: Visibility::Public,
                             is_static: false,
+                            is_final: true,
                             is_default: false,
                             is_abstract: false,
+                            is_deprecated: has_deprecated_annotation(&comp),
                             has_override: false,
                             nullness_scope: NullnessScope::Inherited,
                             decl_nullability,
@@ -711,9 +781,12 @@ fn lower_type_decl(
                                     owner_type: Some(qualified_name.clone()),
                                     name: node_ident_text(&const_name),
                                     kind: MemberKind::EnumConstant,
+                                    visibility: Visibility::Public,
                                     is_static: true,
+                                    is_final: true,
                                     is_default: false,
                                     is_abstract: false,
+                                    is_deprecated: has_deprecated_annotation(&member_node),
                                     has_override: false,
                                     nullness_scope: NullnessScope::Inherited,
                                     decl_nullability: None,
@@ -810,8 +883,16 @@ fn lower_field_decl(
     out: &mut Vec<MemberId>,
 ) {
     let base_type = type_child(node);
-    let is_static = has_modifier(node, STATIC_KW)
-        || matches!(owner_kind, Some(TypeKind::Interface | TypeKind::Annotation));
+    let in_interface = matches!(owner_kind, Some(TypeKind::Interface | TypeKind::Annotation));
+    let default_vis = if in_interface {
+        Visibility::Public
+    } else {
+        Visibility::PackagePrivate
+    };
+    let visibility = lower_visibility(node, default_vis);
+    let is_static = has_modifier(node, STATIC_KW) || in_interface;
+    let is_final = has_modifier(node, FINAL_KW) || in_interface;
+    let is_deprecated = has_deprecated_annotation(node);
     let nullness_scope = extract_modifier_nullness_scope(node, resolver);
     let mod_nullability = extract_modifier_nullability(node, resolver);
 
@@ -841,9 +922,12 @@ fn lower_field_decl(
             owner_type: owner_fqn.map(str::to_string),
             name: node_ident_text(&name_node),
             kind: MemberKind::Field,
+            visibility,
             is_static,
+            is_final,
             is_default: false,
             is_abstract: false,
+            is_deprecated,
             has_override: false,
             nullness_scope,
             decl_nullability,
@@ -872,7 +956,16 @@ fn lower_method_or_ctor(
     map: &mut AstIdMap,
 ) -> Option<MemberId> {
     let name_node = name_child(node)?;
+    let default_vis = if kind == MemberKind::Constructor && owner_kind == Some(TypeKind::Enum) {
+        Visibility::Private
+    } else if matches!(owner_kind, Some(TypeKind::Interface | TypeKind::Annotation)) {
+        Visibility::Public
+    } else {
+        Visibility::PackagePrivate
+    };
+    let visibility = lower_visibility(node, default_vis);
     let is_static = kind == MemberKind::Method && has_modifier(node, STATIC_KW);
+    let is_final = kind == MemberKind::Method && has_modifier(node, FINAL_KW);
     let is_default = kind == MemberKind::Method && has_modifier(node, DEFAULT_KW);
     let is_abstract = kind == MemberKind::Method
         && (has_modifier(node, ABSTRACT_KW)
@@ -880,6 +973,7 @@ fn lower_method_or_ctor(
                 && !is_default
                 && !is_static
                 && !has_modifier(node, PRIVATE_KW)));
+    let is_deprecated = has_deprecated_annotation(node);
     let has_override = kind == MemberKind::Method && has_override_annotation(node);
     let nullness_scope = extract_modifier_nullness_scope(node, resolver);
     let mod_nullability = extract_modifier_nullability(node, resolver);
@@ -917,9 +1011,12 @@ fn lower_method_or_ctor(
         owner_type: owner_fqn.map(str::to_string),
         name: node_ident_text(&name_node),
         kind,
+        visibility,
         is_static,
+        is_final,
         is_default,
         is_abstract,
+        is_deprecated,
         has_override,
         nullness_scope,
         decl_nullability,

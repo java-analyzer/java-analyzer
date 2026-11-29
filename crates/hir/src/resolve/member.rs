@@ -32,14 +32,14 @@ use super::{
 };
 
 #[derive(Debug, Clone)]
-pub(super) enum TypeRefTarget {
+pub(crate) enum TypeRefTarget {
     Indexed(FileId, TypeId),
     Local(Box<TypeSymbol>),
     Binary(String),
 }
 
 impl TypeRefTarget {
-    pub(super) fn qualified_name<'a>(
+    pub(crate) fn qualified_name<'a>(
         &'a self,
         db: &dyn DefDatabase,
         own_tree: &'a FileItemTree,
@@ -101,7 +101,7 @@ pub(super) struct CallableQuery<'a> {
     pub(super) exclude_static: bool,
 }
 
-pub(super) fn target_is_interface(ctx: ResolveCtx<'_>, ty: &TypeRefTarget) -> bool {
+pub(crate) fn target_is_interface(ctx: ResolveCtx<'_>, ty: &TypeRefTarget) -> bool {
     match ty {
         TypeRefTarget::Indexed(fid, tid) => {
             let owned;
@@ -126,7 +126,7 @@ pub(super) fn target_is_interface(ctx: ResolveCtx<'_>, ty: &TypeRefTarget) -> bo
     }
 }
 
-pub(super) fn supertypes_of_target(ctx: ResolveCtx<'_>, ty: &TypeRefTarget) -> Vec<String> {
+pub(crate) fn supertypes_of_target(ctx: ResolveCtx<'_>, ty: &TypeRefTarget) -> Vec<String> {
     match ty {
         TypeRefTarget::Indexed(_, _) | TypeRefTarget::Binary(_) => {
             let fqn = ty.qualified_name(ctx.db, ctx.file_tree);
@@ -193,7 +193,7 @@ pub(super) fn supertypes_of_target(ctx: ResolveCtx<'_>, ty: &TypeRefTarget) -> V
     }
 }
 
-pub(super) fn type_ref_from_fqn(ctx: ResolveCtx<'_>, fqn: &str) -> Option<TypeRefTarget> {
+pub(crate) fn type_ref_from_fqn(ctx: ResolveCtx<'_>, fqn: &str) -> Option<TypeRefTarget> {
     if let Some((fid, tid)) = lookup_type_by_fqn(ctx.file_tree, ctx.scope, fqn) {
         return Some(TypeRefTarget::Indexed(fid, tid));
     }
@@ -565,7 +565,7 @@ fn lookup_constructor_on_type(
     }
 }
 
-fn resolve_super_target_type(ctx: ResolveCtx<'_>, super_expr: &SyntaxNode) -> Option<TypeRefTarget> {
+pub(crate) fn resolve_super_target_type(ctx: ResolveCtx<'_>, super_expr: &SyntaxNode) -> Option<TypeRefTarget> {
     // Qualified `Interface.super` or `Outer.super`.
     if let Some(qualifier) = super_expr.children().next() {
         let segs = extract_dotted_name_chain(&qualifier)?;

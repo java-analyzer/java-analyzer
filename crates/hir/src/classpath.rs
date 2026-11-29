@@ -55,6 +55,7 @@ pub struct BinaryTypeSymbol {
     pub is_static: bool,
     pub is_final: bool,
     pub is_abstract: bool,
+    pub is_deprecated: bool,
     pub nullness_scope: NullnessScope,
     /// Type parameters from generic `Signature` attribute (e.g. `["E"]`, `["K", "V"]`).
     pub type_params: Vec<SmolStr>,
@@ -100,7 +101,9 @@ pub struct BinaryMemberSymbol {
     pub kind: MemberKind,
     pub is_public: bool,
     pub is_static: bool,
+    pub is_final: bool,
     pub is_abstract: bool,
+    pub is_deprecated: bool,
     pub nullness_scope: NullnessScope,
     pub decl_nullability: Option<(Nullability, NullabilitySource)>,
     /// Method/constructor type parameters from generic `Signature` attribute (e.g. `["T", "U"]`).
@@ -134,6 +137,8 @@ pub struct ClasspathIndex {
     pub types_by_package: BTreeMap<String, Vec<String>>,
     /// Package name -> (simple name -> FQN) for O(log N) lookups.
     pub package_type_map: BTreeMap<String, BTreeMap<SmolStr, String>>,
+    /// Simple name -> canonical FQNs of top-level and static nested binary types.
+    pub types_by_simple_name: BTreeMap<SmolStr, Vec<String>>,
     /// JPMS module name (`"java.base"`) -> `BinaryModuleInfo`.
     pub modules: BTreeMap<SmolStr, BinaryModuleInfo>,
     /// Package name (`"org.example"`) -> lexical nullness scope from `package-info.class`.
@@ -145,6 +150,7 @@ impl ClasspathIndex {
     pub fn insert_type(&mut self, ty: BinaryTypeSymbol) {
         let fqn = ty.qualified_name.clone();
         let is_top_level = ty.enclosing_type.is_none();
+        let index_simple = is_top_level || ty.is_static;
         let pkg = ty.package.clone();
         let simple = ty.name.clone();
 
@@ -160,7 +166,13 @@ impl ClasspathIndex {
             self.package_type_map
                 .entry(pkg)
                 .or_default()
-                .insert(simple, fqn);
+                .insert(simple.clone(), fqn.clone());
+        }
+        if index_simple {
+            let entry = self.types_by_simple_name.entry(simple).or_default();
+            if !entry.contains(&fqn) {
+                entry.push(fqn);
+            }
         }
     }
 
@@ -226,6 +238,10 @@ impl ClasspathIndex {
         }
 
         for fqns in self.types_by_package.values_mut() {
+            fqns.sort();
+            fqns.dedup();
+        }
+        for fqns in self.types_by_simple_name.values_mut() {
             fqns.sort();
             fqns.dedup();
         }
@@ -403,6 +419,7 @@ mod tests {
             is_static: false,
             is_final: false,
             is_abstract: false,
+            is_deprecated: false,
             nullness_scope: NullnessScope::Inherited,
             type_params: Vec::new(),
             type_param_bounds: BTreeMap::new(),

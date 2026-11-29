@@ -204,6 +204,24 @@ impl Client {
     pub fn type_hierarchy_subtypes(&mut self, item: Value) -> Value {
         self.request("typeHierarchy/subtypes", json!({ "item": item }))
     }
+
+    pub fn completion(&mut self, line: u32, character: u32) -> Value {
+        self.completion_uri(URI, line, character)
+    }
+
+    pub fn completion_uri(&mut self, uri: &str, line: u32, character: u32) -> Value {
+        self.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character }
+            }),
+        )
+    }
+
+    pub fn resolve_completion(&mut self, item: Value) -> Value {
+        self.request("completionItem/resolve", item)
+    }
 }
 
 pub fn start_server() -> (Client, thread::JoinHandle<()>) {
@@ -233,6 +251,10 @@ pub fn start_server_with_init(init_params: Value) -> (Client, thread::JoinHandle
     assert_eq!(init["capabilities"]["implementationProvider"], json!(true));
     assert_eq!(init["capabilities"]["typeDefinitionProvider"], json!(true));
     assert_eq!(init["capabilities"]["typeHierarchyProvider"], json!(true));
+    assert_eq!(
+        init["capabilities"]["completionProvider"]["resolveProvider"],
+        json!(true)
+    );
     client.notify("initialized", json!({}));
     (client, handle)
 }

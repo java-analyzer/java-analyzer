@@ -639,6 +639,11 @@ fn end_to_end_four_phase_benchmark_against_java_analyzer_lsp() {
         "hierarchy_sub",
         "edit_body",
         "edit_signature",
+        "completion_dot_workspace",
+        "completion_dot_generic",
+        "completion_scope",
+        "completion_override",
+        "completion_resolve",
     ] {
         let stats = res.ops.get(op).unwrap_or_else(|| panic!("missing op {op}"));
         assert_eq!(stats.status, OpStatus::Supported, "expected {op} supported");
@@ -648,8 +653,24 @@ fn end_to_end_four_phase_benchmark_against_java_analyzer_lsp() {
         assert_eq!(stats.hits, 2, "expected 2 hits for {op}");
     }
 
+    let has_jdk = parsed.environment.java_version != "not found"
+        && !parsed
+            .environment
+            .java_version
+            .contains("Unable to locate a Java Runtime");
+    for op in ["completion_dot_jdk", "completion_auto_import"] {
+        let stats = res.ops.get(op).unwrap_or_else(|| panic!("missing op {op}"));
+        assert_eq!(stats.status, OpStatus::Supported, "expected {op} supported");
+        assert!(stats.first_ms.is_some(), "expected {op} first_ms");
+        assert!(stats.p50_ms.is_some(), "expected {op} p50_ms");
+        assert_eq!(stats.errors, 0, "expected 0 errors for {op}");
+        if has_jdk {
+            assert_eq!(stats.hits, 2, "expected 2 hits for {op} when JDK is available");
+        }
+    }
+
     // Unsupported operations in `java-analyzer` must be gated to N/A (`Unsupported`).
-    for op in ["workspace_symbol", "completion_dot_workspace", "signature_help"] {
+    for op in ["workspace_symbol", "signature_help"] {
         let stats = res.ops.get(op).unwrap_or_else(|| panic!("missing op {op}"));
         assert_eq!(
             stats.status,

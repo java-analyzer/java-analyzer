@@ -1,4 +1,5 @@
 mod binary;
+mod completion;
 mod diagnostics;
 mod document_symbols;
 mod hover;
@@ -15,21 +16,25 @@ pub use binary::{
     append_javadoc_to_hover, extract_javadoc_from_html, extract_javadoc_from_source,
     locate_binary_symbol_in_source, synthesize_binary_stub,
 };
+pub use completion::{
+    CompletionItem, CompletionItemKind, CompletionList, CompletionResolveTarget, TextEdit,
+    completions, resolve_completion_doc,
+};
 pub use diagnostics::{
     Diagnostic, RelatedInformation, Severity, classify_syntax_error, diagnostics,
     diagnostics_with_layout,
 };
 pub use document_symbols::{StructureNode, SymbolKind, document_symbols};
 pub use hir::{
-    BinaryMemberSymbol, BinaryModuleInfo, BinaryOrigin, BinaryTarget, BinaryTypeSymbol,
+    AstId, BinaryMemberSymbol, BinaryModuleInfo, BinaryOrigin, BinaryTarget, BinaryTypeSymbol,
     Cancellable, Cancelled, ClassfileError, ClasspathIndex, DeltaSet, FileId, FileOrigin,
     JpmsExports, JpmsModuleSummary, JpmsRequires, LanguageLevel, MemberKind, ModuleData,
     ModuleDelta, ModuleDependency, ModuleGraphData, ModuleId, ModuleScopeConfig, ModuleTarget,
     Nullability, NullabilitySource, NullnessScope, ParamSummary, ParsedClassfile, Release,
-    ResourceRoot, RootScope, SmolStr, SourceRoot, TypeKind, WorkspaceDelta, WorkspaceLayout,
-    infer_workspace_layout_from_sources, is_path_within, mrjar_release_from_path,
-    normalize_rel_path, parse_class_bytes, parse_manifest_multi_release, parse_shebang_level,
-    select_mrjar_entries,
+    ResourceRoot, RootScope, SmolStr, SourceRoot, TypeKind, Visibility, WorkspaceDelta,
+    WorkspaceLayout, ast_id_from_u32, ast_id_to_u32, infer_workspace_layout_from_sources,
+    is_path_within, mrjar_release_from_path, normalize_rel_path, parse_class_bytes,
+    parse_manifest_multi_release, parse_shebang_level, select_mrjar_entries,
 };
 pub use hover::{HoverResult, hover};
 pub use navigation::{
@@ -95,6 +100,22 @@ impl Analysis {
 
     pub fn hover(&self, file_id: FileId, offset: u32) -> Cancellable<Option<HoverResult>> {
         hir::catch_cancelled(|| hover(&self.db, file_id, offset))
+    }
+
+    pub fn completions(
+        &self,
+        file_id: FileId,
+        offset: u32,
+    ) -> Cancellable<Option<CompletionList>> {
+        hir::catch_cancelled(|| completions(&self.db, file_id, offset))
+    }
+
+    pub fn resolve_completion_doc(
+        &self,
+        file_id: FileId,
+        ast_id: AstId,
+    ) -> Cancellable<Option<String>> {
+        hir::catch_cancelled(|| resolve_completion_doc(&self.db, file_id, ast_id))
     }
 
     pub fn goto_definition(

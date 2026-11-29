@@ -214,7 +214,7 @@ pub(super) fn find_local_binding(
     None
 }
 
-fn rev_children(node: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
+pub(crate) fn rev_children(node: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
     std::iter::successors(node.last_child(), SyntaxNode::prev_sibling)
 }
 
@@ -260,7 +260,7 @@ fn find_declarator_before(
     None
 }
 
-fn collect_positive_patterns(
+pub(crate) fn collect_positive_patterns(
     file_id: FileId,
     node: &SyntaxNode,
     out: &mut Vec<(LocalSymbol, SyntaxNode)>,
@@ -293,7 +293,7 @@ fn collect_positive_patterns(
     }
 }
 
-fn collect_record_pattern(
+pub(crate) fn collect_record_pattern(
     file_id: FileId,
     node: &SyntaxNode,
     out: &mut Vec<(LocalSymbol, SyntaxNode)>,
@@ -307,7 +307,7 @@ fn collect_record_pattern(
     }
 }
 
-fn collect_type_pattern(
+pub(crate) fn collect_type_pattern(
     file_id: FileId,
     node: &SyntaxNode,
     out: &mut Vec<(LocalSymbol, SyntaxNode)>,
@@ -320,7 +320,7 @@ fn collect_type_pattern(
 
 // ---- Type & import resolution ----
 
-pub(super) fn resolve_type_segments(
+pub(crate) fn resolve_type_segments(
     ctx: ResolveCtx<'_>,
     site_node: &SyntaxNode,
     segs: &[&str],
@@ -511,7 +511,7 @@ fn lookup_package_type_in_workspace(
         .map(|(fid, tid)| ResolvedTarget::IndexedType(fid, tid))
 }
 
-pub(super) fn lookup_workspace_or_binary_type(
+pub(crate) fn lookup_workspace_or_binary_type(
     ctx: ResolveCtx<'_>,
     fqn: &str,
 ) -> Option<ResolvedTarget> {
@@ -643,7 +643,7 @@ fn resolve_enclosing_type_or_param(
     None
 }
 
-fn find_type_param_on_node(
+pub(crate) fn find_type_param_on_node(
     file_id: FileId,
     node: &SyntaxNode,
     name: &str,
@@ -670,7 +670,7 @@ fn find_type_param_on_node(
     None
 }
 
-pub(super) fn enclosing_type_targets(
+pub(crate) fn enclosing_type_targets(
     file_id: FileId,
     file_tree: &FileItemTree,
     ast_id_map: &AstIdMap,

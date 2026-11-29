@@ -157,6 +157,16 @@ pub enum TypeIdentity {
     Unspecified,
 }
 
+/// Access visibility of a declared Java type or member (JLS §6.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum Visibility {
+    Public,
+    Protected,
+    #[default]
+    PackagePrivate,
+    Private,
+}
+
 /// Kind of a declared Java type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TypeKind {
@@ -192,9 +202,11 @@ pub struct TypeSymbol {
     pub enclosing_type: Option<String>,
     pub kind: TypeKind,
     pub identity: TypeIdentity,
+    pub visibility: Visibility,
     pub is_static: bool,
     pub is_abstract: bool,
     pub is_final: bool,
+    pub is_deprecated: bool,
     pub nullness_scope: NullnessScope,
     pub type_params: Vec<SmolStr>,
     /// Explicit `extends` bounds per type parameter (omits parameters with no explicit bounds).
@@ -256,9 +268,12 @@ pub struct MemberSymbol {
     pub owner_type: Option<String>,
     pub name: SmolStr,
     pub kind: MemberKind,
+    pub visibility: Visibility,
     pub is_static: bool,
+    pub is_final: bool,
     pub is_default: bool,
     pub is_abstract: bool,
+    pub is_deprecated: bool,
     pub has_override: bool,
     pub nullness_scope: NullnessScope,
     pub decl_nullability: Option<(Nullability, NullabilitySource)>,
@@ -352,6 +367,8 @@ pub struct SymbolSlice {
     pub(crate) types_by_package: BTreeMap<String, Vec<String>>,
     /// Package name -> simple name -> top-level type FQN for fast same-package & wildcard lookup.
     pub(crate) package_type_map: BTreeMap<String, BTreeMap<SmolStr, String>>,
+    /// Simple name -> canonical FQNs of top-level and static nested types.
+    pub(crate) types_by_simple_name: BTreeMap<SmolStr, Vec<String>>,
     /// Package name -> lexical nullness scope from `package-info.java`.
     pub package_nullness: BTreeMap<String, NullnessScope>,
     /// JPMS module descriptor from `module-info.java` in this layer, if any.
@@ -403,6 +420,8 @@ pub struct ModuleIndex {
     pub(crate) types_by_package: BTreeMap<String, Vec<String>>,
     /// Package name -> simple name -> top-level type FQN for fast same-package & wildcard lookup.
     pub(crate) package_type_map: BTreeMap<String, BTreeMap<SmolStr, String>>,
+    /// Simple name -> canonical FQNs of top-level and static nested types.
+    pub(crate) types_by_simple_name: BTreeMap<SmolStr, Vec<String>>,
     /// Package name -> lexical nullness scope from `package-info.java`.
     pub package_nullness: BTreeMap<String, NullnessScope>,
     /// JPMS module name -> lexical nullness scope from `module-info.java`.
@@ -527,6 +546,8 @@ pub struct WorkspaceIndex {
     pub(crate) types_by_package: BTreeMap<String, Vec<String>>,
     /// Package name -> simple name -> top-level type FQN for fast same-package & wildcard lookup.
     pub(crate) package_type_map: BTreeMap<String, BTreeMap<SmolStr, String>>,
+    /// Simple name -> canonical FQNs of top-level and static nested types.
+    pub(crate) types_by_simple_name: BTreeMap<SmolStr, Vec<String>>,
     /// Package name -> lexical nullness scope from `package-info.java`.
     pub package_nullness: BTreeMap<String, NullnessScope>,
     /// JPMS module name -> lexical nullness scope from `module-info.java`.
@@ -642,11 +663,22 @@ fn insert_file_into_slice(slice: &mut SymbolSlice, file: &FileItemTree) {
                 .or_default()
                 .insert(ty.name.clone(), ty.qualified_name.clone());
         }
+        if ty.enclosing_type.is_none() || ty.is_static {
+            slice
+                .types_by_simple_name
+                .entry(ty.name.clone())
+                .or_default()
+                .push(ty.qualified_name.clone());
+        }
     }
 }
 
 fn finalize_slice(slice: &mut SymbolSlice) {
     for fqns in slice.types_by_package.values_mut() {
+        fqns.sort();
+        fqns.dedup();
+    }
+    for fqns in slice.types_by_simple_name.values_mut() {
         fqns.sort();
         fqns.dedup();
     }
@@ -668,6 +700,13 @@ fn fold_slice_into_module_index(index: &mut ModuleIndex, slice: &SymbolSlice) {
         for (name, fqn) in map {
             entry.insert(name.clone(), fqn.clone());
         }
+    }
+    for (name, fqns) in &slice.types_by_simple_name {
+        index
+            .types_by_simple_name
+            .entry(name.clone())
+            .or_default()
+            .extend(fqns.iter().cloned());
     }
     for (pkg, &scope) in &slice.package_nullness {
         index.package_nullness.insert(pkg.clone(), scope);
@@ -759,6 +798,10 @@ pub(crate) fn build_module_index(
         fqns.sort();
         fqns.dedup();
     }
+    for fqns in index.types_by_simple_name.values_mut() {
+        fqns.sort();
+        fqns.dedup();
+    }
 
     index
 }
@@ -784,6 +827,13 @@ pub(crate) fn merge_module_indexes(modules: &[Arc<ModuleIndex>]) -> WorkspaceInd
                 entry.insert(name.clone(), fqn.clone());
             }
         }
+        for (name, fqns) in &module.types_by_simple_name {
+            index
+                .types_by_simple_name
+                .entry(name.clone())
+                .or_default()
+                .extend(fqns.iter().cloned());
+        }
         for (pkg, &scope) in &module.package_nullness {
             index.package_nullness.insert(pkg.clone(), scope);
         }
@@ -796,6 +846,10 @@ pub(crate) fn merge_module_indexes(modules: &[Arc<ModuleIndex>]) -> WorkspaceInd
     }
 
     for fqns in index.types_by_package.values_mut() {
+        fqns.sort();
+        fqns.dedup();
+    }
+    for fqns in index.types_by_simple_name.values_mut() {
         fqns.sort();
         fqns.dedup();
     }

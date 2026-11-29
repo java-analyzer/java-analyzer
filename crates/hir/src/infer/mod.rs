@@ -78,20 +78,20 @@ pub fn infer_local_ty(db: &dyn DefDatabase, file_id: FileId, binding_node: &Synt
 
 // ---- Inference Context ----
 
-pub(super) struct InferCtx<'a> {
-    pub(super) db: &'a dyn DefDatabase,
-    pub(super) file_id: FileId,
-    pub(super) file_tree: Arc<FileItemTree>,
-    pub(super) ast_id_map: Arc<AstIdMap>,
-    pub(super) scope: VisibleScope,
-    pub(super) import_resolver: ImportResolver,
+pub(crate) struct InferCtx<'a> {
+    pub(crate) db: &'a dyn DefDatabase,
+    pub(crate) file_id: FileId,
+    pub(crate) file_tree: Arc<FileItemTree>,
+    pub(crate) ast_id_map: Arc<AstIdMap>,
+    pub(crate) scope: VisibleScope,
+    pub(crate) import_resolver: ImportResolver,
     depth: usize,
     visiting_nodes: FxHashSet<TextRange>,
     pub(super) lambda_param_bindings: FxHashMap<TextRange, Ty>,
 }
 
 impl<'a> InferCtx<'a> {
-    pub(super) fn new(db: &'a dyn DefDatabase, file_id: FileId) -> Self {
+    pub(crate) fn new(db: &'a dyn DefDatabase, file_id: FileId) -> Self {
         let file_tree = db.file_item_tree(file_id);
         let import_resolver = ImportResolver::from_imports(
             file_tree.package.as_deref(),
@@ -113,7 +113,7 @@ impl<'a> InferCtx<'a> {
         }
     }
 
-    pub(super) fn effective_scope_at(&self, node: &SyntaxNode) -> NullnessScope {
+    pub(crate) fn effective_scope_at(&self, node: &SyntaxNode) -> NullnessScope {
         scope::effective_nullness_scope_at_inner(
             self.db,
             self.file_id,
@@ -125,7 +125,7 @@ impl<'a> InferCtx<'a> {
         )
     }
 
-    pub(super) fn resolve_ctx(&self) -> ResolveCtx<'_> {
+    pub(crate) fn resolve_ctx(&self) -> ResolveCtx<'_> {
         ResolveCtx {
             db: self.db,
             file_id: self.file_id,
@@ -150,7 +150,7 @@ impl<'a> InferCtx<'a> {
         result
     }
 
-    pub(super) fn infer_expr(&mut self, expr_node: &SyntaxNode, expected: Option<&Ty>) -> Ty {
+    pub(crate) fn infer_expr(&mut self, expr_node: &SyntaxNode, expected: Option<&Ty>) -> Ty {
         self.with_guard(expr_node, |ctx| ctx.infer_expr_inner(expr_node, expected))
     }
 
@@ -316,7 +316,7 @@ impl<'a> InferCtx<'a> {
         Ty::Unknown
     }
 
-    fn infer_super_expr(&self, expr: &SyntaxNode) -> Ty {
+    pub(crate) fn infer_super_expr(&self, expr: &SyntaxNode) -> Ty {
         let is_marked = matches!(self.effective_scope_at(expr), NullnessScope::NonNullByDefault(_));
         let mark = |ty: Ty| {
             if is_marked {

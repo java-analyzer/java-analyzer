@@ -13,12 +13,53 @@ use syntax::Release;
 use crate::{
     DefDatabase, FileId,
     classpath::{BinaryOrigin, BinaryTypeSymbol, ClasspathIndex},
+    completion::MatchScore,
     item_tree::{FileItemTree, JpmsModuleSummary, TypeId},
     symbols::{
         FileOrigin, ModuleGraphData, ModuleIndex, NullnessScope, SymbolSlice, WorkspaceIndex,
     },
     workspace::{ModuleDependency, ModuleId, ModuleTarget, RootScope},
 };
+
+/// Origin of a visible top-level or static nested type in [`VisibleScope`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VisibleTypeOrigin {
+    Workspace {
+        file_id: FileId,
+        type_id: TypeId,
+        fqn: String,
+        simple_name: SmolStr,
+        package: String,
+    },
+    Binary {
+        fqn: String,
+        simple_name: SmolStr,
+        package: String,
+    },
+}
+
+impl VisibleTypeOrigin {
+    #[must_use]
+    pub fn fqn(&self) -> &str {
+        match self {
+            Self::Workspace { fqn, .. } | Self::Binary { fqn, .. } => fqn,
+        }
+    }
+
+    #[must_use]
+    pub fn simple_name(&self) -> &SmolStr {
+        match self {
+            Self::Workspace { simple_name, .. } | Self::Binary { simple_name, .. } => simple_name,
+        }
+    }
+
+    #[must_use]
+    pub fn package(&self) -> &str {
+        match self {
+            Self::Workspace { package, .. } | Self::Binary { package, .. } => package,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) enum ModuleImportTarget {
@@ -640,6 +681,671 @@ impl VisibleScope {
         }
         let _ = &view.graph;
         db.workspace_index().contains_type(fqn)
+    }
+
+    /// Finds visible top-level and static nested types matching `query` across workspace and
+    /// classpath simple-name indexes, returning `(matches, is_truncated)`.
+    #[must_use]
+    pub fn matching_visible_types(
+        &self,
+        db: &dyn DefDatabase,
+        file_tree: &FileItemTree,
+        query: &str,
+        limit: usize,
+    ) -> (Vec<(VisibleTypeOrigin, MatchScore)>, bool) {
+        let mut seen_fqns = FxHashSet::default();
+        let mut matches = Vec::new();
+
+        match &self.mode {
+            VisibleScopeMode::Flat {
+                workspace,
+                classpath,
+            } => {
+                scan_simple_name_map(
+                    &workspace.types_by_simple_name,
+                    query,
+                    |simple, fqns, score| {
+                        for fqn in fqns {
+                            let Some(&(file_id, type_id)) = workspace.types_by_fqn.get(fqn) else {
+                                continue;
+                            };
+                            if seen_fqns.insert(fqn.clone()) {
+                                let pkg = db
+                                    .file_item_tree(file_id)
+                                    .package
+                                    .clone()
+                                    .unwrap_or_default();
+                                matches.push((
+                                    VisibleTypeOrigin::Workspace {
+                                        file_id,
+                                        type_id,
+                                        fqn: fqn.clone(),
+                                        simple_name: simple.clone(),
+                                        package: pkg,
+                                    },
+                                    score,
+                                ));
+                            }
+                        }
+                    },
+                );
+                push_file_tree_matching_types(file_tree, query, &mut seen_fqns, &mut matches);
+                self.push_binary_matching_types(classpath, query, &mut seen_fqns, &mut matches);
+            }
+            VisibleScopeMode::Scoped(view) => {
+                if view.origin.scope == RootScope::Test {
+                    for slice in view.own_index.iter_test_slices(view.caller_view_release) {
+                        push_slice_matching_types(
+                            slice,
+                            None,
+                            query,
+                            &mut seen_fqns,
+                            &mut matches,
+                        );
+                    }
+                }
+                for slice in view.own_index.iter_main_slices(view.caller_view_release) {
+                    push_slice_matching_types(slice, None, query, &mut seen_fqns, &mut matches);
+                }
+                push_file_tree_matching_types(file_tree, query, &mut seen_fqns, &mut matches);
+                for dep in &view.deps {
+                    for slice in dep.index.iter_main_slices(view.caller_view_release) {
+                        push_slice_matching_types(
+                            slice,
+                            Some(dep),
+                            query,
+                            &mut seen_fqns,
+                            &mut matches,
+                        );
+                    }
+                }
+                self.push_binary_matching_types(
+                    &view.classpath,
+                    query,
+                    &mut seen_fqns,
+                    &mut matches,
+                );
+            }
+        }
+
+        matches.sort_by(|(a_orig, a_score), (b_orig, b_score)| {
+            a_score
+                .cmp(b_score)
+                .then_with(|| a_orig.simple_name().cmp(b_orig.simple_name()))
+                .then_with(|| a_orig.fqn().cmp(b_orig.fqn()))
+        });
+        let is_truncated = matches.len() > limit;
+        matches.truncate(limit);
+        (matches, is_truncated)
+    }
+
+    fn push_binary_matching_types(
+        &self,
+        classpath: &ClasspathIndex,
+        query: &str,
+        seen_fqns: &mut FxHashSet<String>,
+        out: &mut Vec<(VisibleTypeOrigin, MatchScore)>,
+    ) {
+        scan_simple_name_map(
+            &classpath.types_by_simple_name,
+            query,
+            |simple, fqns, score| {
+                for fqn in fqns {
+                    let Some(bin) = classpath.type_by_fqn(fqn) else {
+                        continue;
+                    };
+                    if !self.is_binary_type_visible(bin) {
+                        continue;
+                    }
+                    if seen_fqns.insert(fqn.clone()) {
+                        out.push((
+                            VisibleTypeOrigin::Binary {
+                                fqn: fqn.clone(),
+                                simple_name: simple.clone(),
+                                package: bin.package.clone(),
+                            },
+                            score,
+                        ));
+                    }
+                }
+            },
+        );
+    }
+
+    /// Lists visible immediate subpackages and top-level types under `package_prefix`.
+    #[must_use]
+    pub fn visible_subpackages_and_types(
+        &self,
+        _db: &dyn DefDatabase,
+        file_tree: &FileItemTree,
+        package_prefix: &str,
+    ) -> (BTreeSet<SmolStr>, Vec<VisibleTypeOrigin>) {
+        let mut subpackages = BTreeSet::new();
+        let mut types = Vec::new();
+        let mut seen_fqns = FxHashSet::default();
+
+        let prefix_dot = if package_prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{package_prefix}.")
+        };
+
+        match &self.mode {
+            VisibleScopeMode::Flat {
+                workspace,
+                classpath,
+            } => {
+                if let Some(fqns) = workspace.types_by_package.get(package_prefix) {
+                    for fqn in fqns {
+                        if let Some(&(file_id, type_id)) = workspace.types_by_fqn.get(fqn)
+                            && seen_fqns.insert(fqn.clone())
+                        {
+                            types.push(VisibleTypeOrigin::Workspace {
+                                file_id,
+                                type_id,
+                                fqn: fqn.clone(),
+                                simple_name: simple_name_from_fqn(fqn),
+                                package: package_prefix.to_string(),
+                            });
+                        }
+                    }
+                }
+                if package_prefix.is_empty() {
+                    for (pkg, fqns) in &workspace.types_by_package {
+                        if !pkg.is_empty()
+                            && !fqns.is_empty()
+                            && let Some(seg) = pkg.split('.').next()
+                            && !seg.is_empty()
+                        {
+                            subpackages.insert(SmolStr::new(seg));
+                        }
+                    }
+                } else {
+                    for (pkg, fqns) in workspace.types_by_package.range(prefix_dot.clone()..) {
+                        if !pkg.starts_with(&prefix_dot) {
+                            break;
+                        }
+                        if !fqns.is_empty() {
+                            let rest = &pkg[prefix_dot.len()..];
+                            if let Some(seg) = rest.split('.').next()
+                                && !seg.is_empty()
+                            {
+                                subpackages.insert(SmolStr::new(seg));
+                            }
+                        }
+                    }
+                }
+                push_file_tree_pkg(
+                    file_tree,
+                    package_prefix,
+                    &prefix_dot,
+                    &mut seen_fqns,
+                    &mut subpackages,
+                    &mut types,
+                );
+                self.visit_classpath_pkg(
+                    classpath,
+                    package_prefix,
+                    &prefix_dot,
+                    &mut seen_fqns,
+                    &mut subpackages,
+                    &mut types,
+                );
+            }
+            VisibleScopeMode::Scoped(view) => {
+                if view.origin.scope == RootScope::Test {
+                    for slice in view.own_index.iter_test_slices(view.caller_view_release) {
+                        visit_slice_pkg(
+                            slice,
+                            None,
+                            package_prefix,
+                            &prefix_dot,
+                            &mut seen_fqns,
+                            &mut subpackages,
+                            &mut types,
+                        );
+                    }
+                }
+                for slice in view.own_index.iter_main_slices(view.caller_view_release) {
+                    visit_slice_pkg(
+                        slice,
+                        None,
+                        package_prefix,
+                        &prefix_dot,
+                        &mut seen_fqns,
+                        &mut subpackages,
+                        &mut types,
+                    );
+                }
+                push_file_tree_pkg(
+                    file_tree,
+                    package_prefix,
+                    &prefix_dot,
+                    &mut seen_fqns,
+                    &mut subpackages,
+                    &mut types,
+                );
+                for dep in &view.deps {
+                    for slice in dep.index.iter_main_slices(view.caller_view_release) {
+                        visit_slice_pkg(
+                            slice,
+                            Some(dep),
+                            package_prefix,
+                            &prefix_dot,
+                            &mut seen_fqns,
+                            &mut subpackages,
+                            &mut types,
+                        );
+                    }
+                }
+                self.visit_classpath_pkg(
+                    &view.classpath,
+                    package_prefix,
+                    &prefix_dot,
+                    &mut seen_fqns,
+                    &mut subpackages,
+                    &mut types,
+                );
+            }
+        }
+
+        types.sort_by(|a, b| {
+            a.simple_name()
+                .cmp(b.simple_name())
+                .then_with(|| a.fqn().cmp(b.fqn()))
+        });
+        (subpackages, types)
+    }
+
+    fn visit_classpath_pkg(
+        &self,
+        classpath: &ClasspathIndex,
+        package_prefix: &str,
+        prefix_dot: &str,
+        seen_fqns: &mut FxHashSet<String>,
+        subpackages: &mut BTreeSet<SmolStr>,
+        types: &mut Vec<VisibleTypeOrigin>,
+    ) {
+        if let Some(fqns) = classpath.types_by_package.get(package_prefix) {
+            for fqn in fqns {
+                if let Some(bin) = classpath.type_by_fqn(fqn)
+                    && self.is_binary_type_visible(bin)
+                    && seen_fqns.insert(fqn.clone())
+                {
+                    types.push(VisibleTypeOrigin::Binary {
+                        fqn: fqn.clone(),
+                        simple_name: bin.name.clone(),
+                        package: bin.package.clone(),
+                    });
+                }
+            }
+        }
+        if package_prefix.is_empty() {
+            for (pkg, fqns) in &classpath.types_by_package {
+                if pkg.is_empty() {
+                    continue;
+                }
+                let has_visible = fqns.iter().any(|fqn| {
+                    classpath
+                        .type_by_fqn(fqn)
+                        .is_some_and(|bin| self.is_binary_type_visible(bin))
+                });
+                if has_visible
+                    && let Some(seg) = pkg.split('.').next()
+                    && !seg.is_empty()
+                {
+                    subpackages.insert(SmolStr::new(seg));
+                }
+            }
+        } else {
+            for (pkg, fqns) in classpath.types_by_package.range(prefix_dot.to_string()..) {
+                if !pkg.starts_with(prefix_dot) {
+                    break;
+                }
+                let has_visible = fqns.iter().any(|fqn| {
+                    classpath
+                        .type_by_fqn(fqn)
+                        .is_some_and(|bin| self.is_binary_type_visible(bin))
+                });
+                if has_visible {
+                    let rest = &pkg[prefix_dot.len()..];
+                    if let Some(seg) = rest.split('.').next()
+                        && !seg.is_empty()
+                    {
+                        subpackages.insert(SmolStr::new(seg));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Returns all readable workspace and binary JPMS module names visible from this scope.
+    #[must_use]
+    pub fn visible_jpms_modules(&self) -> BTreeSet<SmolStr> {
+        let mut out = BTreeSet::new();
+        match &self.mode {
+            VisibleScopeMode::Flat {
+                workspace,
+                classpath,
+            } => {
+                for mod_name in workspace.file_modules.values() {
+                    out.insert(mod_name.clone());
+                }
+                for mod_name in classpath.modules.keys() {
+                    out.insert(mod_name.clone());
+                }
+            }
+            VisibleScopeMode::Scoped(view) => {
+                if let Some(jpms) = view.own_index.effective_main_jpms(view.caller_view_release) {
+                    out.insert(jpms.name.clone());
+                }
+                for dep in &view.deps {
+                    if let Some(jpms) = &dep.dep_jpms {
+                        out.insert(jpms.name.clone());
+                    }
+                }
+                for mod_name in view.classpath.modules.keys() {
+                    if view
+                        .readable_jpms_modules
+                        .as_ref()
+                        .is_none_or(|r| r.contains(mod_name))
+                    {
+                        out.insert(mod_name.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns all non-empty packages declared in the caller's own module.
+    #[must_use]
+    pub fn own_module_packages(&self, file_tree: &FileItemTree) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        if let Some(pkg) = &file_tree.package
+            && !pkg.is_empty()
+        {
+            out.insert(pkg.clone());
+        }
+        match &self.mode {
+            VisibleScopeMode::Flat { workspace, .. } => {
+                for pkg in workspace.types_by_package.keys() {
+                    if !pkg.is_empty() {
+                        out.insert(pkg.clone());
+                    }
+                }
+            }
+            VisibleScopeMode::Scoped(view) => {
+                if view.origin.scope == RootScope::Test {
+                    for slice in view.own_index.iter_test_slices(view.caller_view_release) {
+                        for pkg in slice.types_by_package.keys() {
+                            if !pkg.is_empty() {
+                                out.insert(pkg.clone());
+                            }
+                        }
+                    }
+                }
+                for slice in view.own_index.iter_main_slices(view.caller_view_release) {
+                    for pkg in slice.types_by_package.keys() {
+                        if !pkg.is_empty() {
+                            out.insert(pkg.clone());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns the JPMS module name owning `file_id` if known in this scope.
+    pub(crate) fn file_module(&self, file_id: FileId) -> Option<&str> {
+        match &self.mode {
+            VisibleScopeMode::Flat { workspace, .. } => workspace.file_module(file_id),
+            VisibleScopeMode::Scoped(view) => view.own_index.file_module(file_id).or_else(|| {
+                view.deps
+                    .iter()
+                    .find_map(|dep| dep.index.file_module(file_id))
+            }),
+        }
+    }
+
+    /// Iterates workspace transitive exported packages for `module_name` (used by `import module`).
+    pub(crate) fn module_import_exported_packages(
+        &self,
+        module_name: &str,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        if let VisibleScopeMode::Scoped(view) = &self.mode {
+            if let Some(readable) = &view.readable_jpms_modules
+                && !readable.contains(module_name)
+            {
+                return out;
+            }
+            for pkg in self.workspace_transitive_module_exports(view, module_name) {
+                if seen.insert(pkg.clone()) {
+                    out.push(pkg);
+                }
+            }
+        }
+        for pkg in self.classpath().transitive_module_exports(module_name) {
+            let s = pkg.to_string();
+            if seen.insert(s.clone()) {
+                out.push(s);
+            }
+        }
+        out
+    }
+}
+
+fn push_slice_matching_types(
+    slice: &SymbolSlice,
+    pkg_filter: Option<&DepModuleView>,
+    query: &str,
+    seen_fqns: &mut FxHashSet<String>,
+    matches: &mut Vec<(VisibleTypeOrigin, MatchScore)>,
+) {
+    scan_simple_name_map(&slice.types_by_simple_name, query, |simple, fqns, score| {
+        for fqn in fqns {
+            let pkg = slice.package_of_type(fqn).unwrap_or("");
+            if let Some(dep) = pkg_filter
+                && !dep.is_package_visible(pkg)
+            {
+                continue;
+            }
+            let Some((file_id, type_id)) = slice.get_type(fqn) else {
+                continue;
+            };
+            if seen_fqns.insert(fqn.clone()) {
+                matches.push((
+                    VisibleTypeOrigin::Workspace {
+                        file_id,
+                        type_id,
+                        fqn: fqn.clone(),
+                        simple_name: simple.clone(),
+                        package: pkg.to_string(),
+                    },
+                    score,
+                ));
+            }
+        }
+    });
+}
+
+fn visit_slice_pkg(
+    slice: &SymbolSlice,
+    pkg_filter: Option<&DepModuleView>,
+    package_prefix: &str,
+    prefix_dot: &str,
+    seen_fqns: &mut FxHashSet<String>,
+    subpackages: &mut BTreeSet<SmolStr>,
+    types: &mut Vec<VisibleTypeOrigin>,
+) {
+    let direct_allowed = pkg_filter.is_none_or(|d| d.is_package_visible(package_prefix));
+    if direct_allowed && let Some(fqns) = slice.types_by_package.get(package_prefix) {
+        for fqn in fqns {
+            if let Some((file_id, type_id)) = slice.get_type(fqn)
+                && seen_fqns.insert(fqn.clone())
+            {
+                let simple_name = simple_name_from_fqn(fqn);
+                types.push(VisibleTypeOrigin::Workspace {
+                    file_id,
+                    type_id,
+                    fqn: fqn.clone(),
+                    simple_name,
+                    package: package_prefix.to_string(),
+                });
+            }
+        }
+    }
+    if package_prefix.is_empty() {
+        for (pkg, fqns) in &slice.types_by_package {
+            if pkg.is_empty() || fqns.is_empty() {
+                continue;
+            }
+            if let Some(dep) = pkg_filter
+                && !dep.is_package_visible(pkg)
+            {
+                continue;
+            }
+            if let Some(seg) = pkg.split('.').next()
+                && !seg.is_empty()
+            {
+                subpackages.insert(SmolStr::new(seg));
+            }
+        }
+    } else {
+        for (pkg, fqns) in slice.types_by_package.range(prefix_dot.to_string()..) {
+            if !pkg.starts_with(prefix_dot) {
+                break;
+            }
+            if fqns.is_empty() {
+                continue;
+            }
+            if let Some(dep) = pkg_filter
+                && !dep.is_package_visible(pkg)
+            {
+                continue;
+            }
+            let rest = &pkg[prefix_dot.len()..];
+            if let Some(seg) = rest.split('.').next()
+                && !seg.is_empty()
+            {
+                subpackages.insert(SmolStr::new(seg));
+            }
+        }
+    }
+}
+
+fn simple_name_from_fqn(fqn: &str) -> SmolStr {
+    SmolStr::new(fqn.rsplit('.').next().unwrap_or(fqn))
+}
+
+fn scan_simple_name_map(
+    map: &BTreeMap<SmolStr, Vec<String>>,
+    query: &str,
+    mut visit: impl FnMut(&SmolStr, &[String], MatchScore),
+) {
+    let Some(first) = query.chars().next() else {
+        for (name, fqns) in map {
+            visit(name, fqns, MatchScore::ExactPrefix);
+        }
+        return;
+    };
+    if first.is_ascii_alphabetic() {
+        let lo = first.to_ascii_lowercase();
+        let hi = first.to_ascii_uppercase();
+        let mut visit_bucket = |ch: char| {
+            let mut start_buf = [0u8; 4];
+            let mut end_buf = [0u8; 4];
+            let start_s = ch.encode_utf8(&mut start_buf);
+            let next_ch = char::from(ch as u8 + 1);
+            let end_s = next_ch.encode_utf8(&mut end_buf);
+            for (name, fqns) in map.range::<str, _>((
+                std::ops::Bound::Included(&*start_s),
+                std::ops::Bound::Excluded(&*end_s),
+            )) {
+                if let Some(score) = crate::completion::match_identifier(query, name) {
+                    visit(name, fqns, score);
+                }
+            }
+        };
+        visit_bucket(lo);
+        visit_bucket(hi);
+    } else {
+        for (name, fqns) in map {
+            if let Some(score) = crate::completion::match_identifier(query, name) {
+                visit(name, fqns, score);
+            }
+        }
+    }
+}
+
+fn push_file_tree_matching_types(
+    file_tree: &FileItemTree,
+    query: &str,
+    seen_fqns: &mut FxHashSet<String>,
+    out: &mut Vec<(VisibleTypeOrigin, MatchScore)>,
+) {
+    let pkg = file_tree.package.as_deref().unwrap_or("");
+    for (type_id, ty) in file_tree.types.iter() {
+        if !(ty.enclosing_type.is_none() || ty.is_static) {
+            continue;
+        }
+        if let Some(score) = crate::completion::match_identifier(query, &ty.name)
+            && seen_fqns.insert(ty.qualified_name.clone())
+        {
+            out.push((
+                VisibleTypeOrigin::Workspace {
+                    file_id: file_tree.file_id,
+                    type_id,
+                    fqn: ty.qualified_name.clone(),
+                    simple_name: ty.name.clone(),
+                    package: pkg.to_string(),
+                },
+                score,
+            ));
+        }
+    }
+}
+
+fn push_file_tree_pkg(
+    file_tree: &FileItemTree,
+    package_prefix: &str,
+    prefix_dot: &str,
+    seen_fqns: &mut FxHashSet<String>,
+    subpackages: &mut BTreeSet<SmolStr>,
+    types: &mut Vec<VisibleTypeOrigin>,
+) {
+    if file_tree.types.is_empty() {
+        return;
+    }
+    let ft_pkg = file_tree.package.as_deref().unwrap_or("");
+    if ft_pkg == package_prefix {
+        for (type_id, ty) in file_tree.types.iter() {
+            if ty.enclosing_type.is_none() && seen_fqns.insert(ty.qualified_name.clone()) {
+                types.push(VisibleTypeOrigin::Workspace {
+                    file_id: file_tree.file_id,
+                    type_id,
+                    fqn: ty.qualified_name.clone(),
+                    simple_name: ty.name.clone(),
+                    package: ft_pkg.to_string(),
+                });
+            }
+        }
+    } else if package_prefix.is_empty() && !ft_pkg.is_empty() {
+        if let Some(seg) = ft_pkg.split('.').next()
+            && !seg.is_empty()
+        {
+            subpackages.insert(SmolStr::new(seg));
+        }
+    } else if !package_prefix.is_empty() && ft_pkg.starts_with(prefix_dot) {
+        let rest = &ft_pkg[prefix_dot.len()..];
+        if let Some(seg) = rest.split('.').next()
+            && !seg.is_empty()
+        {
+            subpackages.insert(SmolStr::new(seg));
+        }
     }
 }
 

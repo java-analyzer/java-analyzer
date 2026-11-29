@@ -11,7 +11,7 @@ Prior to `v1.0.0`, minor `0.x.0` milestones track cohesive user-facing capabilit
 | Milestone | Theme | Specs & Deliverables | Status |
 |-----------|-------|----------------------|--------|
 | **`v0.1.0`** | **Core Semantic Engine & Fast Navigation** | **0001–0009** (done), **0017–0018** (done), **0020 Phase A** (done), **0021 Phase 1** (done), **0022** (done), Zed/VSCode/Neovim/Helix clients | Released |
-| **`v0.2.0`** | **Authoring Essentials & Public Docs Portal** | **0010** (Code Completion + auto-import), **0011** (References, Highlight, Workspace Symbols, Rename), **0019** (Astro/Starlight GitHub Pages site & Diátaxis docs) | Planned |
+| **`v0.2.0`** | **Authoring Essentials & Public Docs Portal** | **0010** (done), **0011** (References, Highlight, Workspace Symbols, Rename), **0019** (Astro/Starlight GitHub Pages site & Diátaxis docs) | In Progress |
 | **`v0.3.0`** | **Live Typechecking, Null-Safety & Quick-Fixes** | **0012** (Semantic Diagnostics, Quick-Fix Code Actions, New Java Type Templates), **0020 Phase B** (Semantic Diagnostic Conformance), **0021 Phase 2** (Null-Safety Inspections) | Planned |
 | **`v0.4.0`** | **Rich Editor Ergonomics** | **0013** (`signatureHelp`, `inlayHint` for `var`/chains/params, `semanticTokens/full`, `foldingRange`) | Planned |
 | **`v0.5.0`** | **Native Java Formatter (`java-fmt`)** | **0014** (`crates/java-fmt` pure CST library + `crates/java-fmt-cli` shipping `java-fmt`, `google-java-format`, `palantir-java-format` entrypoints + LSP `formatting` / `rangeFormatting`) | Planned |
@@ -32,6 +32,7 @@ Prior to `v1.0.0`, minor `0.x.0` milestones track cohesive user-facing capabilit
 | **0007** | Cross-workspace & binary type hierarchy (`extends` / `implements` / `permits`), inherited member & `super` resolution, `textDocument/implementation`, `textDocument/typeDefinition`, `typeHierarchy/*` | Done |
 | **0008** | Structured `Ty` IR (with Valhalla `TypeIdentity` & `Nullability` hooks), generic substitution across source & binary supertypes, bidirectional expression/`var`/lambda SAM inference, JLS §15.12.2 overload resolution | Done |
 | **0009** | Module-scoped symbol visibility (`ModuleId`, `Main`/`Test` isolation, transitive `exported` edges, JPMS `requires`/`exports`) & JEP 238 Multi-Release source-root overlays (`src/main/java<N>`) | Done |
+| **0010** | Code completion (`textDocument/completion`), `completionItem/resolve` Javadoc, JLS §6.6 `Visibility`, auto-import `TextEdit`s, `@Override` method stubs, and expected-type ranking | Done |
 | **0017** | Deterministic `cargo xtask report` conformance report generator (`CONFORMANCE.md`) | Done |
 | **0018** | Reproducible 9-repo × 4-server LSP benchmark suite (`cargo xtask bench` / `bench-plot`), light/dark SVG charts & interactive Vega-Lite HTML report (`BENCHMARKS.md`) | Done |
 | **0020 (Phase A)** | Rich `ide::Diagnostic` codes/related-info/help, Tier 1 `rustc`-style ASCII caret snapshots + UX invariants, Tier 2 `cargo xtask diag-conformance --phase syntax` | Done (Phase B in `v0.3.0`) |
@@ -51,8 +52,8 @@ flowchart LR
     S8["0008: Type Inference & Generics (Done)"]
     S20A["0020A: Syntax Diag Conformance (Done)"]
     S21A["0021-P1: JSpecify Nullability Model (Done)"]
-    S9["0009: Module Scoping & MR-JAR Sources [v0.1.0]"]
-    S10["0010: Code Completion [v0.2.0]"]
+    S9["0009: Module Scoping & MR-JAR Sources (Done)"]
+    S10["0010: Code Completion (Done)"]
     S11["0011: References, Rename & Workspace Symbols [v0.2.0]"]
     S19["0019: GitHub Pages & Diátaxis Docs [v0.2.0]"]
     S12["0012 + 0020B + 0021-P2: Semantic & Nullability Diagnostics [v0.3.0]"]
@@ -99,7 +100,7 @@ flowchart LR
 ## Phase 2: Daily-Driver IDE Features (`ide` + `java-analyzer` + `editors/`) — Targets: `v0.2.0` – `v0.5.0`
 *Goal: Make `java-analyzer` genuinely productive for day-to-day Java editing.*
 
-- **Spec 0010 — Code Completion (`textDocument/completion`)** `[v0.2.0]`
+- **Spec 0010 — Code Completion (`textDocument/completion` & `completionItem/resolve`)** `[v0.2.0]` *(Done in [0010-code-completion.md](specs/0010-code-completion.md))*
   - Dot completion (`receiver.`) with inherited, generic-substituted, and nullability-annotated members.
   - Scope completion (locals, parameters, fields, methods, types in scope).
   - Workspace & JDK type completion with automatic `import` insertion (`additionalTextEdits`), plus keyword/snippet completions.

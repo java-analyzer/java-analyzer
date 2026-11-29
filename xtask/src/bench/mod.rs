@@ -1340,13 +1340,18 @@ fn execute_completion(
     let Ok(uri) = resolve_uri(repo_dir, open_uris, &spec.file) else {
         return fail_outcome(start);
     };
-    let Some(edited_text) = replace_anchored_once(orig_text, &spec.anchor, &spec.replace, &spec.with)
+    let Some((edited_text, replace_idx)) =
+        replace_anchored_once_with_offset(orig_text, &spec.anchor, &spec.replace, &spec.with)
     else {
         return fail_outcome(start);
     };
 
-    let Ok((line, ch)) = resolve_cursor_after_utf16(&edited_text, &spec.with, &spec.cursor_after)
-    else {
+    let Ok((line, ch)) = resolve_completion_cursor_utf16(
+        &edited_text,
+        replace_idx,
+        &spec.with,
+        &spec.cursor_after,
+    ) else {
         return fail_outcome(start);
     };
 
@@ -1399,30 +1404,58 @@ fn execute_completion(
 }
 
 fn replace_anchored_once(text: &str, anchor: &str, replace: &str, with: &str) -> Option<String> {
-    if anchor.is_empty() {
-        let idx = text.find(replace)?;
-        let mut out = String::with_capacity(text.len() + with.len());
-        out.push_str(text.get(..idx)?);
-        out.push_str(with);
-        out.push_str(text.get(idx + replace.len()..)?);
-        return Some(out);
-    }
-    let anchor_pos = text.find(anchor)?;
-    let search_slice = text.get(anchor_pos..)?;
-    if let Some(rel) = search_slice.find(replace) {
-        let idx = anchor_pos + rel;
-        let mut out = String::with_capacity(text.len() + with.len());
-        out.push_str(text.get(..idx)?);
-        out.push_str(with);
-        out.push_str(text.get(idx + replace.len()..)?);
-        return Some(out);
-    }
-    let idx = text.find(replace)?;
+    replace_anchored_once_with_offset(text, anchor, replace, with).map(|(out, _)| out)
+}
+
+fn replace_anchored_once_with_offset(
+    text: &str,
+    anchor: &str,
+    replace: &str,
+    with: &str,
+) -> Option<(String, usize)> {
+    let idx = if anchor.is_empty() {
+        text.find(replace)?
+    } else {
+        let anchor_pos = text.find(anchor)?;
+        let search_slice = text.get(anchor_pos..)?;
+        if let Some(rel) = search_slice.find(replace) {
+            anchor_pos + rel
+        } else {
+            text.find(replace)?
+        }
+    };
     let mut out = String::with_capacity(text.len() + with.len());
     out.push_str(text.get(..idx)?);
     out.push_str(with);
     out.push_str(text.get(idx + replace.len()..)?);
-    Some(out)
+    Some((out, idx))
+}
+
+fn resolve_completion_cursor_utf16(
+    edited_text: &str,
+    replace_idx: usize,
+    with_str: &str,
+    cursor_after: &str,
+) -> Result<(u32, u32), String> {
+    if !cursor_after.is_empty()
+        && let Some(rel) = with_str.find(cursor_after)
+    {
+        let cursor_byte = replace_idx + rel + cursor_after.len();
+        let before = edited_text
+            .get(..cursor_byte)
+            .ok_or_else(|| "cursor byte offset out of bounds".to_string())?;
+        let line_idx = before.bytes().filter(|&b| b == b'\n').count();
+        let line_start = before.rfind('\n').map_or(0, |p| p + 1);
+        let line_prefix = before
+            .get(line_start..)
+            .ok_or_else(|| "line prefix out of bounds".to_string())?;
+        let utf16_col = line_prefix.encode_utf16().count();
+        let line_u32 = u32::try_from(line_idx).map_err(|_| "line index overflow".to_string())?;
+        let col_u32 =
+            u32::try_from(utf16_col).map_err(|_| "utf16 column index overflow".to_string())?;
+        return Ok((line_u32, col_u32));
+    }
+    resolve_cursor_after_utf16(edited_text, with_str, cursor_after)
 }
 
 fn resolve_uri(

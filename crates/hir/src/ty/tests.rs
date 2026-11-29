@@ -47,6 +47,7 @@ fn bin_type(
         is_static: false,
         is_final: false,
         is_abstract: kind == TypeKind::Interface,
+        is_deprecated: false,
         nullness_scope: crate::NullnessScope::Inherited,
         type_params: type_params.iter().map(|s| SmolStr::new(*s)).collect(),
         type_param_bounds: BTreeMap::new(),

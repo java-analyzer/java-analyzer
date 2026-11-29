@@ -32,7 +32,12 @@ use crate::{
     },
 };
 
-pub(crate) use lexical::{find_local_decl_node, resolve_via_static_imports_pub};
+pub(crate) use lexical::{
+    collect_positive_patterns, collect_record_pattern, collect_type_pattern,
+    enclosing_type_targets, find_local_decl_node, lookup_workspace_or_binary_type,
+    resolve_type_segments, resolve_via_static_imports_pub, rev_children,
+};
+pub(crate) use member::TypeRefTarget;
 pub(crate) use overload::{
     CallableCandidate, OverloadPhase, collect_constructor_candidates,
     collect_method_candidates_on_ty, collect_static_import_method_candidates,
@@ -41,12 +46,11 @@ pub(crate) use overload::{
 };
 
 use lexical::{
-    enclosing_type_targets, find_local_binding, lookup_static_member_or_nested,
-    lookup_static_member_or_nested_binary, lookup_type_by_fqn, lookup_workspace_or_binary_type,
-    resolve_type_segments, resolve_via_static_imports,
+    find_local_binding, lookup_static_member_or_nested, lookup_static_member_or_nested_binary,
+    lookup_type_by_fqn, resolve_via_static_imports,
 };
 use member::{
-    CallableQuery, TypeRefTarget, lookup_member_on_type, lookup_method_across_hierarchy,
+    CallableQuery, lookup_member_on_type, lookup_method_across_hierarchy,
     lookup_method_or_member, lookup_non_method_member_or_nested_with_supers, resolve_expr_type,
     resolve_super_expr_target, select_callable_from_tree, target_to_type_ref, type_ref_from_fqn,
 };
@@ -170,21 +174,21 @@ impl ResolvedSymbol {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LocalSymbol {
-    pub(super) file_id: FileId,
-    pub(super) name: SmolStr,
-    pub(super) kind: LocalKind,
-    pub(super) type_ref: Option<String>,
-    pub(super) full_range: TextRange,
-    pub(super) selection_range: TextRange,
+    pub(crate) file_id: FileId,
+    pub(crate) name: SmolStr,
+    pub(crate) kind: LocalKind,
+    pub(crate) type_ref: Option<String>,
+    pub(crate) full_range: TextRange,
+    pub(crate) selection_range: TextRange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TypeParamSymbol {
-    pub(super) file_id: FileId,
-    pub(super) name: SmolStr,
-    pub(super) bounds: Vec<String>,
-    pub(super) full_range: TextRange,
-    pub(super) selection_range: TextRange,
+    pub(crate) file_id: FileId,
+    pub(crate) name: SmolStr,
+    pub(crate) bounds: Vec<String>,
+    pub(crate) full_range: TextRange,
+    pub(crate) selection_range: TextRange,
 }
 
 #[derive(Debug, Clone)]
@@ -966,9 +970,12 @@ fn resolve_member_declaration(
             owner_type: None,
             name: node_ident_text(name_node),
             kind: MemberKind::EnumConstant,
+            visibility: crate::Visibility::Public,
             is_static: true,
+            is_final: true,
             is_default: false,
             is_abstract: false,
+            is_deprecated: false,
             has_override: false,
             nullness_scope: crate::NullnessScope::Inherited,
             decl_nullability: None,

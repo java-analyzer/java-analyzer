@@ -450,7 +450,7 @@ fn find_member_in_type(
     None
 }
 
-fn find_leading_doc_comment(node: &SyntaxNode) -> Option<String> {
+pub(crate) fn find_leading_doc_comment(node: &SyntaxNode) -> Option<String> {
     let mut cursor = node.prev_sibling_or_token();
     while let Some(el) = cursor {
         let Some(token) = el.as_token() else {
@@ -473,7 +473,7 @@ fn find_leading_doc_comment(node: &SyntaxNode) -> Option<String> {
     None
 }
 
-fn format_source_javadoc(raw_comment: &str) -> Option<String> {
+pub(crate) fn format_source_javadoc(raw_comment: &str) -> Option<String> {
     let inner = raw_comment.strip_prefix("/**")?.strip_suffix("*/")?;
 
     let mut lines = Vec::new();
@@ -1378,6 +1378,7 @@ mod tests {
             is_static: false,
             is_final: false,
             is_abstract: true,
+            is_deprecated: false,
             nullness_scope: hir::NullnessScope::Inherited,
             type_params: vec![SmolStr::new("K"), SmolStr::new("V")],
             type_param_bounds: Default::default(),
@@ -1393,7 +1394,9 @@ mod tests {
                     kind: MemberKind::Method,
                     is_public: true,
                     is_static: false,
+                    is_final: false,
                     is_abstract: false,
+                    is_deprecated: false,
                     nullness_scope: hir::NullnessScope::Inherited,
                     decl_nullability: None,
                     type_params: vec![],
@@ -1408,7 +1411,9 @@ mod tests {
                     kind: MemberKind::Method,
                     is_public: true,
                     is_static: true,
+                    is_final: false,
                     is_abstract: false,
+                    is_deprecated: false,
                     nullness_scope: hir::NullnessScope::Inherited,
                     decl_nullability: None,
                     type_params: vec![],
@@ -1439,6 +1444,7 @@ mod tests {
             is_static: true,
             is_final: false,
             is_abstract: true,
+            is_deprecated: false,
             nullness_scope: hir::NullnessScope::Inherited,
             type_params: vec![SmolStr::new("K"), SmolStr::new("V")],
             type_param_bounds: Default::default(),
@@ -1453,7 +1459,9 @@ mod tests {
                 kind: MemberKind::Method,
                 is_public: true,
                 is_static: false,
+                is_final: false,
                 is_abstract: false,
+                is_deprecated: false,
                 nullness_scope: hir::NullnessScope::Inherited,
                 decl_nullability: None,
                 type_params: vec![],
@@ -1478,6 +1486,7 @@ mod tests {
             is_static: false,
             is_final: false,
             is_abstract: true,
+            is_deprecated: false,
             nullness_scope: hir::NullnessScope::Inherited,
             type_params: vec![],
             type_param_bounds: Default::default(),
@@ -1493,7 +1502,9 @@ mod tests {
                     kind: MemberKind::Field,
                     is_public: true,
                     is_static: true,
+                    is_final: false,
                     is_abstract: false,
+                    is_deprecated: false,
                     nullness_scope: hir::NullnessScope::Inherited,
                     decl_nullability: None,
                     type_params: vec![],
@@ -1508,7 +1519,9 @@ mod tests {
                     kind: MemberKind::Constructor,
                     is_public: false,
                     is_static: false,
+                    is_final: false,
                     is_abstract: false,
+                    is_deprecated: false,
                     nullness_scope: hir::NullnessScope::Inherited,
                     decl_nullability: None,
                     type_params: vec![],
@@ -1528,7 +1541,9 @@ mod tests {
                     kind: MemberKind::Method,
                     is_public: true,
                     is_static: false,
+                    is_final: false,
                     is_abstract: false,
+                    is_deprecated: false,
                     nullness_scope: hir::NullnessScope::Inherited,
                     decl_nullability: None,
                     type_params: vec![],
@@ -1554,6 +1569,7 @@ mod tests {
             is_static: false,
             is_final: true,
             is_abstract: false,
+            is_deprecated: false,
             nullness_scope: hir::NullnessScope::Inherited,
             type_params: vec![],
             type_param_bounds: Default::default(),
@@ -1569,7 +1585,9 @@ mod tests {
                     kind: MemberKind::EnumConstant,
                     is_public: true,
                     is_static: true,
+                    is_final: false,
                     is_abstract: false,
+                    is_deprecated: false,
                     nullness_scope: hir::NullnessScope::Inherited,
                     decl_nullability: None,
                     type_params: vec![],
@@ -1584,7 +1602,9 @@ mod tests {
                     kind: MemberKind::EnumConstant,
                     is_public: true,
                     is_static: true,
+                    is_final: false,
                     is_abstract: false,
+                    is_deprecated: false,
                     nullness_scope: hir::NullnessScope::Inherited,
                     decl_nullability: None,
                     type_params: vec![],
@@ -1610,6 +1630,7 @@ mod tests {
             is_static: false,
             is_final: true,
             is_abstract: false,
+            is_deprecated: false,
             nullness_scope: hir::NullnessScope::Inherited,
             type_params: vec![],
             type_param_bounds: Default::default(),
@@ -1625,7 +1646,9 @@ mod tests {
                     kind: MemberKind::RecordComponent,
                     is_public: true,
                     is_static: false,
+                    is_final: false,
                     is_abstract: false,
+                    is_deprecated: false,
                     nullness_scope: hir::NullnessScope::Inherited,
                     decl_nullability: None,
                     type_params: vec![],
@@ -1640,7 +1663,9 @@ mod tests {
                     kind: MemberKind::RecordComponent,
                     is_public: true,
                     is_static: false,
+                    is_final: false,
                     is_abstract: false,
+                    is_deprecated: false,
                     nullness_scope: hir::NullnessScope::Inherited,
                     decl_nullability: None,
                     type_params: vec![],
@@ -1666,6 +1691,7 @@ mod tests {
             is_static: false,
             is_final: false,
             is_abstract: true,
+            is_deprecated: false,
             nullness_scope: hir::NullnessScope::Inherited,
             type_params: vec![],
             type_param_bounds: Default::default(),
@@ -1680,7 +1706,9 @@ mod tests {
                 kind: MemberKind::Method,
                 is_public: true,
                 is_static: false,
+                is_final: false,
                 is_abstract: false,
+                is_deprecated: false,
                 nullness_scope: hir::NullnessScope::Inherited,
                 decl_nullability: None,
                 type_params: vec![],

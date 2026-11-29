@@ -10,18 +10,21 @@ use std::{
 };
 
 use ide::{
-    Analysis, AnalysisHost, Cancellable, Cancelled, ClasspathIndex, FileId, FileOrigin,
-    LanguageLevel, ModuleGraphData, ModuleId, NavigationTarget, RootScope, TypeHierarchyNode,
-    is_path_within, normalize_rel_path,
+    Analysis, AnalysisHost, BinaryOrigin, BinaryTarget, Cancellable, Cancelled, ClasspathIndex,
+    CompletionItem, CompletionItemKind, CompletionResolveTarget, FileId, FileOrigin, LanguageLevel,
+    ModuleGraphData, ModuleId, NavigationTarget, RootScope, SmolStr, TypeHierarchyNode,
+    ast_id_from_u32, ast_id_to_u32, is_path_within, normalize_rel_path,
 };
 use line_index::LineIndex;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
-    DiagnosticSeverity, DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse,
-    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
-    HoverProviderCapability, ImplementationProviderCapability, InitializeParams, Location,
-    MarkupContent, MarkupKind, OneOf, PublishDiagnosticsParams, Range, ServerCapabilities,
-    SymbolKind, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    CompletionItemLabelDetails, CompletionItemTag, CompletionOptions, CompletionParams,
+    CompletionResponse, CompletionTextEdit, DiagnosticSeverity, DocumentSymbol,
+    DocumentSymbolParams, DocumentSymbolResponse, Documentation, GotoDefinitionParams,
+    GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
+    ImplementationProviderCapability, InitializeParams, InsertTextFormat, Location, MarkupContent,
+    MarkupKind, OneOf, PublishDiagnosticsParams, Range, ServerCapabilities, SymbolKind,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
     TypeDefinitionProviderCapability, TypeHierarchyItem, TypeHierarchyPrepareParams,
     TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Uri,
     notification::{
@@ -29,13 +32,15 @@ use lsp_types::{
         PublishDiagnostics,
     },
     request::{
-        DocumentSymbolRequest, GotoDefinition, GotoImplementation, GotoImplementationParams,
-        GotoImplementationResponse, GotoTypeDefinition, GotoTypeDefinitionParams,
-        GotoTypeDefinitionResponse, HoverRequest, Request as _, TypeHierarchyPrepare,
-        TypeHierarchySubtypes, TypeHierarchySupertypes,
+        Completion, DocumentSymbolRequest, GotoDefinition, GotoImplementation,
+        GotoImplementationParams, GotoImplementationResponse, GotoTypeDefinition,
+        GotoTypeDefinitionParams, GotoTypeDefinitionResponse, HoverRequest, Request as _,
+        ResolveCompletionItem, TypeHierarchyPrepare, TypeHierarchySubtypes,
+        TypeHierarchySupertypes,
     },
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     classpath_loader::{
@@ -50,6 +55,28 @@ use crate::{
 /// Maximum number of concurrent read-only LSP request worker threads.
 const MAX_INFLIGHT_WORKERS: usize = 16;
 
+/// Client-advertised completion formatting capabilities captured during `initialize`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompletionClientCaps {
+    pub snippet_support: bool,
+    pub label_details_support: bool,
+}
+
+impl CompletionClientCaps {
+    fn from_initialize_params(params: &InitializeParams) -> Self {
+        let item = params
+            .capabilities
+            .text_document
+            .as_ref()
+            .and_then(|td| td.completion.as_ref())
+            .and_then(|c| c.completion_item.as_ref());
+        Self {
+            snippet_support: item.and_then(|c| c.snippet_support).unwrap_or(false),
+            label_details_support: item.and_then(|c| c.label_details_support).unwrap_or(false),
+        }
+    }
+}
+
 /// All mutable server state. Lives on the main loop thread only.
 pub struct GlobalState {
     host: AnalysisHost,
@@ -62,6 +89,7 @@ pub struct GlobalState {
     open_files: FxHashSet<Uri>,
     next_file_id: u32,
     workspace_probe: Option<WorkspaceProbe>,
+    completion_caps: CompletionClientCaps,
 }
 
 /// Immutable snapshot of [`GlobalState`] sent to background request workers.
@@ -73,6 +101,7 @@ struct GlobalStateSnapshot {
     classpath_index: Arc<ClasspathIndex>,
     jar_companions: Arc<JarCompanions>,
     resolved_jdk: Option<Arc<PathBuf>>,
+    completion_caps: CompletionClientCaps,
 }
 
 impl Default for GlobalState {
@@ -94,7 +123,12 @@ impl GlobalState {
             open_files: FxHashSet::default(),
             next_file_id: 0,
             workspace_probe: None,
+            completion_caps: CompletionClientCaps::default(),
         }
+    }
+
+    pub fn set_completion_caps(&mut self, caps: CompletionClientCaps) {
+        self.completion_caps = caps;
     }
 
     pub fn with_workspace(workspace_dir: &Path) -> Self {
@@ -153,6 +187,7 @@ impl GlobalState {
             classpath_index: Arc::clone(&self.classpath_index),
             jar_companions: Arc::clone(&self.jar_companions),
             resolved_jdk: self.resolved_jdk.as_ref().map(Arc::clone),
+            completion_caps: self.completion_caps,
         }
     }
 
@@ -755,6 +790,65 @@ impl GlobalStateSnapshot {
         let nodes = self.analysis.type_hierarchy_subtypes(fqn)?;
         Ok(Some(self.type_hierarchy_nodes_to_items(nodes)?))
     }
+
+    fn completion(&self, params: CompletionParams) -> Cancellable<Option<CompletionResponse>> {
+        let Some((file_id, offset)) = self.position_offset(&params.text_document_position)? else {
+            return Ok(None);
+        };
+        let Some(list) = self.analysis.completions(file_id, offset)? else {
+            return Ok(None);
+        };
+        let text = self.analysis.file_text(file_id)?;
+        let index = self.line_index(file_id, &text);
+        let items = list
+            .items
+            .into_iter()
+            .map(|item| to_lsp_completion_item(&index, &text, self.completion_caps, item))
+            .collect();
+        Ok(Some(CompletionResponse::List(lsp_types::CompletionList {
+            is_incomplete: list.is_incomplete,
+            items,
+        })))
+    }
+
+    fn resolve_completion_item(
+        &self,
+        mut item: lsp_types::CompletionItem,
+    ) -> Cancellable<lsp_types::CompletionItem> {
+        let Some(data) = item.data.clone() else {
+            return Ok(item);
+        };
+        let Ok(payload) = serde_json::from_value::<CompletionResolveData>(data) else {
+            return Ok(item);
+        };
+
+        let mut doc = match payload.workspace {
+            Some((file_id, ast_id)) => self
+                .analysis
+                .resolve_completion_doc(FileId(file_id), ast_id_from_u32(ast_id))?,
+            None => None,
+        };
+        if doc.is_none()
+            && let Some(binary) = payload.binary
+        {
+            let target = binary.into_binary_target();
+            doc = lookup_binary_javadoc(
+                self.resolved_jdk.as_deref().map(PathBuf::as_path),
+                &self.jar_companions,
+                &target,
+            );
+        }
+
+        if let Some(doc) = doc
+            && !doc.trim().is_empty()
+        {
+            item.documentation = Some(Documentation::MarkupContent(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: doc,
+            }));
+        }
+        Ok(item)
+    }
 }
 
 pub fn capabilities() -> ServerCapabilities {
@@ -765,6 +859,11 @@ pub fn capabilities() -> ServerCapabilities {
         implementation_provider: Some(ImplementationProviderCapability::Simple(true)),
         type_definition_provider: Some(TypeDefinitionProviderCapability::Simple(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
+        completion_provider: Some(CompletionOptions {
+            resolve_provider: Some(true),
+            trigger_characters: Some(vec![".".to_string(), ":".to_string(), "@".to_string()]),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -780,6 +879,175 @@ fn capabilities_json() -> serde_json::Result<serde_json::Value> {
         );
     }
     Ok(value)
+}
+
+fn to_lsp_completion_kind(kind: CompletionItemKind) -> lsp_types::CompletionItemKind {
+    match kind {
+        CompletionItemKind::Method => lsp_types::CompletionItemKind::METHOD,
+        CompletionItemKind::Constructor => lsp_types::CompletionItemKind::CONSTRUCTOR,
+        CompletionItemKind::Field => lsp_types::CompletionItemKind::FIELD,
+        CompletionItemKind::Variable => lsp_types::CompletionItemKind::VARIABLE,
+        CompletionItemKind::Class => lsp_types::CompletionItemKind::CLASS,
+        CompletionItemKind::Interface => lsp_types::CompletionItemKind::INTERFACE,
+        CompletionItemKind::Enum => lsp_types::CompletionItemKind::ENUM,
+        CompletionItemKind::EnumMember => lsp_types::CompletionItemKind::ENUM_MEMBER,
+        CompletionItemKind::Struct => lsp_types::CompletionItemKind::STRUCT,
+        CompletionItemKind::Module => lsp_types::CompletionItemKind::MODULE,
+        CompletionItemKind::Property => lsp_types::CompletionItemKind::PROPERTY,
+        CompletionItemKind::TypeParameter => lsp_types::CompletionItemKind::TYPE_PARAMETER,
+        CompletionItemKind::Keyword => lsp_types::CompletionItemKind::KEYWORD,
+        CompletionItemKind::Snippet => lsp_types::CompletionItemKind::SNIPPET,
+    }
+}
+
+fn strip_trailing_call_parens(new_text: &mut String, format: &mut InsertTextFormat) {
+    for suffix in ["()$0", "($1)$0", "()"] {
+        if let Some(stripped) = new_text.strip_suffix(suffix) {
+            new_text.truncate(stripped.len());
+            *format = InsertTextFormat::PLAIN_TEXT;
+            break;
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct CompletionResolveData {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    binary: Option<BinaryTargetPayload>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum BinaryOriginPayload {
+    Jdk { module_name: Option<String> },
+    Jar { label: String },
+}
+
+#[derive(Serialize, Deserialize)]
+struct BinaryTargetPayload {
+    origin: BinaryOriginPayload,
+    internal_name: String,
+    qualified_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member_name: Option<String>,
+}
+
+impl BinaryTargetPayload {
+    fn from_target(target: BinaryTarget) -> Self {
+        let origin = match target.origin {
+            BinaryOrigin::Jdk { module_name } => BinaryOriginPayload::Jdk {
+                module_name: module_name.map(|s| s.to_string()),
+            },
+            BinaryOrigin::Jar { label } => BinaryOriginPayload::Jar { label },
+        };
+        Self {
+            origin,
+            internal_name: target.internal_name,
+            qualified_name: target.qualified_name,
+            member_name: target.member_name.map(|s| s.to_string()),
+        }
+    }
+
+    fn into_binary_target(self) -> BinaryTarget {
+        let origin = match self.origin {
+            BinaryOriginPayload::Jdk { module_name } => BinaryOrigin::Jdk {
+                module_name: module_name.map(SmolStr::new),
+            },
+            BinaryOriginPayload::Jar { label } => BinaryOrigin::Jar { label },
+        };
+        BinaryTarget {
+            origin,
+            internal_name: self.internal_name,
+            qualified_name: self.qualified_name,
+            member_name: self.member_name.map(SmolStr::new),
+        }
+    }
+}
+
+impl CompletionResolveData {
+    fn into_json(target: CompletionResolveTarget) -> Option<serde_json::Value> {
+        let workspace = target
+            .workspace_decl
+            .map(|(file_id, ast_id)| (file_id.0, ast_id_to_u32(ast_id)));
+        let binary = target.binary_target.map(BinaryTargetPayload::from_target);
+        if workspace.is_none() && binary.is_none() {
+            return None;
+        }
+        serde_json::to_value(Self { workspace, binary }).ok()
+    }
+}
+
+fn to_lsp_completion_item(
+    index: &LineIndex,
+    text: &str,
+    caps: CompletionClientCaps,
+    item: CompletionItem,
+) -> lsp_types::CompletionItem {
+    let (mut chosen_edit, mut insert_text_format) = if caps.snippet_support {
+        match item.snippet_edit {
+            Some(snip) => (snip, InsertTextFormat::SNIPPET),
+            None => (item.plain_edit, InsertTextFormat::PLAIN_TEXT),
+        }
+    } else {
+        (item.plain_edit, InsertTextFormat::PLAIN_TEXT)
+    };
+    if matches!(
+        item.kind,
+        CompletionItemKind::Method | CompletionItemKind::Constructor
+    ) && text
+        .get(usize::from(chosen_edit.range.end())..)
+        .is_some_and(|tail| tail.starts_with('('))
+    {
+        strip_trailing_call_parens(&mut chosen_edit.new_text, &mut insert_text_format);
+    }
+
+    let edit_range = text_range_to_range_with_index(
+        index,
+        text,
+        chosen_edit.range.start().into(),
+        chosen_edit.range.end().into(),
+    );
+    let additional_text_edits = (!item.additional_edits.is_empty()).then(|| {
+        item.additional_edits
+            .into_iter()
+            .map(|edit| lsp_types::TextEdit {
+                range: text_range_to_range_with_index(
+                    index,
+                    text,
+                    edit.range.start().into(),
+                    edit.range.end().into(),
+                ),
+                new_text: edit.new_text,
+            })
+            .collect()
+    });
+    let label_details = (caps.label_details_support
+        && (item.label_detail.is_some() || item.label_description.is_some()))
+    .then_some(CompletionItemLabelDetails {
+        detail: item.label_detail,
+        description: item.label_description,
+    });
+
+    lsp_types::CompletionItem {
+        label: item.label,
+        label_details,
+        kind: Some(to_lsp_completion_kind(item.kind)),
+        detail: item.detail,
+        tags: item
+            .deprecated
+            .then(|| vec![CompletionItemTag::DEPRECATED]),
+        sort_text: Some(item.sort_text),
+        filter_text: item.lookup_filter,
+        insert_text_format: Some(insert_text_format),
+        text_edit: Some(CompletionTextEdit::Edit(lsp_types::TextEdit {
+            range: edit_range,
+            new_text: chosen_edit.new_text,
+        })),
+        additional_text_edits,
+        data: item.resolve_target.and_then(CompletionResolveData::into_json),
+        ..Default::default()
+    }
 }
 
 fn to_lsp_symbol_kind(kind: ide::SymbolKind) -> SymbolKind {
@@ -888,6 +1156,7 @@ pub fn run(connection: Connection) -> anyhow::Result<()> {
     let mut pending_probe: Option<JoinHandle<WorkspaceProbe>> = None;
     match serde_json::from_value::<InitializeParams>(init_params_val) {
         Ok(init_params) => {
+            state.set_completion_caps(CompletionClientCaps::from_initialize_params(&init_params));
             #[allow(deprecated)]
             let workspace_url = init_params
                 .workspace_folders
@@ -1108,6 +1377,20 @@ fn dispatch_request(
                 workers,
                 req,
                 |s, p| s.document_symbols(p),
+            )?;
+        }
+        Completion::METHOD => {
+            dispatch_snapshot_request::<Completion, _>(state, connection, workers, req, |s, p| {
+                s.completion(p)
+            })?;
+        }
+        ResolveCompletionItem::METHOD => {
+            dispatch_snapshot_request::<ResolveCompletionItem, _>(
+                state,
+                connection,
+                workers,
+                req,
+                |s, p| s.resolve_completion_item(p),
             )?;
         }
         _ => {

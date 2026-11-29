@@ -268,6 +268,68 @@ impl SyntaxKind {
         )
     }
 
+    pub fn is_keyword(self) -> bool {
+        use SyntaxKind::*;
+        matches!(
+            self,
+            ABSTRACT_KW
+                | ASSERT_KW
+                | BOOLEAN_KW
+                | BREAK_KW
+                | BYTE_KW
+                | CASE_KW
+                | CATCH_KW
+                | CHAR_KW
+                | CLASS_KW
+                | CONST_KW
+                | CONTINUE_KW
+                | DEFAULT_KW
+                | DO_KW
+                | DOUBLE_KW
+                | ELSE_KW
+                | ENUM_KW
+                | EXTENDS_KW
+                | FINAL_KW
+                | FINALLY_KW
+                | FLOAT_KW
+                | FOR_KW
+                | GOTO_KW
+                | IF_KW
+                | IMPLEMENTS_KW
+                | IMPORT_KW
+                | INSTANCEOF_KW
+                | INT_KW
+                | INTERFACE_KW
+                | LONG_KW
+                | NATIVE_KW
+                | NEW_KW
+                | PACKAGE_KW
+                | PRIVATE_KW
+                | PROTECTED_KW
+                | PUBLIC_KW
+                | RETURN_KW
+                | SHORT_KW
+                | STATIC_KW
+                | STRICTFP_KW
+                | SUPER_KW
+                | SWITCH_KW
+                | SYNCHRONIZED_KW
+                | THIS_KW
+                | THROW_KW
+                | THROWS_KW
+                | TRANSIENT_KW
+                | TRY_KW
+                | VOID_KW
+                | VOLATILE_KW
+                | WHILE_KW
+                | UNDERSCORE_KW
+                | TRUE_KW
+                | FALSE_KW
+                | NULL_KW
+                | NON_SEALED_KW
+        )
+    }
+
     /// Returns the keyword kind for `text`, if it is a reserved keyword, literal keyword or `_`.
     /// Contextual keywords (`var`, `record`, ...) are intentionally not handled here.
     pub fn from_keyword(text: &str) -> Option<SyntaxKind> {

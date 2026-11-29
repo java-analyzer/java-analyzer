@@ -316,7 +316,7 @@ impl<'a> InferCtx<'a> {
         }
     }
 
-    pub(super) fn resolve_explicit_type_node(
+    pub(crate) fn resolve_explicit_type_node(
         &self,
         type_node: &SyntaxNode,
         dims_owner: &SyntaxNode,
@@ -334,12 +334,12 @@ impl<'a> InferCtx<'a> {
         self.resolve_type_str_with_local(&raw, dims_owner, is_local_root)
     }
 
-    pub(super) fn resolve_type_node(&self, type_node: &SyntaxNode, site_node: &SyntaxNode) -> Ty {
+    pub(crate) fn resolve_type_node(&self, type_node: &SyntaxNode, site_node: &SyntaxNode) -> Ty {
         let raw = render_type_node(type_node, &self.import_resolver);
         self.resolve_type_str(&raw, site_node)
     }
 
-    pub(super) fn resolve_type_str(&self, raw: &str, site_node: &SyntaxNode) -> Ty {
+    pub(crate) fn resolve_type_str(&self, raw: &str, site_node: &SyntaxNode) -> Ty {
         self.resolve_type_str_with_local(raw, site_node, false)
     }
 
@@ -430,14 +430,14 @@ impl<'a> InferCtx<'a> {
         }
     }
 
-    pub(super) fn type_fqn_for_decl(&self, type_node: &SyntaxNode) -> Option<String> {
+    pub(crate) fn type_fqn_for_decl(&self, type_node: &SyntaxNode) -> Option<String> {
         self.ast_id_map
             .find_by_full(type_node.text_range())
             .and_then(|id| self.file_tree.find_type_by_ast_id(id))
             .map(|(_, ty)| ty.qualified_name.clone())
     }
 
-    pub(super) fn parameterized_self_ty(&self, fqn: &str) -> Ty {
+    pub(crate) fn parameterized_self_ty(&self, fqn: &str) -> Ty {
         let tp_bounds = type_param_bounds_of_fqn_in_scope(self.db, &self.scope, fqn);
         let tp_names = type_params_of_fqn_in_scope(self.db, &self.scope, fqn);
         let type_args = tp_names
@@ -470,7 +470,7 @@ impl<'a> InferCtx<'a> {
         Ty::Unknown
     }
 
-    pub(super) fn direct_superclass_ty(&self, self_ty: &Ty) -> Option<Ty> {
+    pub(crate) fn direct_superclass_ty(&self, self_ty: &Ty) -> Option<Ty> {
         let fqn = self_ty.erased_fqn()?;
         if let Some((fid, tid)) = self.scope.get_workspace_type(fqn) {
             let tree = self.db.file_item_tree(fid);
