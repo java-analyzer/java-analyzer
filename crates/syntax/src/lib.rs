@@ -7,9 +7,10 @@ pub mod lexer;
 mod parser;
 pub mod syntax_kind;
 
-use std::{fmt::Write as _, sync::Arc};
+use std::{fmt, fmt::Write as _, sync::Arc};
 
 pub use language_level::{FEATURES, Feature, LanguageLevel, Release, parse_shebang_level};
+pub use lexer::{LexError, LexErrorKind};
 use rowan::{NodeOrToken, WalkEvent};
 pub use rowan::{TextRange, TextSize};
 use syntax_kind::SyntaxKind;
@@ -40,11 +41,43 @@ pub type SyntaxNode = rowan::SyntaxNode<JavaLanguage>;
 pub type SyntaxToken = rowan::SyntaxToken<JavaLanguage>;
 pub type SyntaxElement = rowan::SyntaxElement<JavaLanguage>;
 
+/// Classification of a lexical or syntax error in a source file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyntaxErrorKind {
+    Lex(LexErrorKind),
+    Parse(String),
+}
+
+impl fmt::Display for SyntaxErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Lex(k) => write!(f, "{k:?}"),
+            Self::Parse(msg) => f.write_str(msg),
+        }
+    }
+}
+
 /// A lexical or syntax error in a source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxError {
-    pub message: String,
+    pub kind: SyntaxErrorKind,
     pub range: TextRange,
+}
+
+impl SyntaxError {
+    pub fn lex(kind: LexErrorKind, range: TextRange) -> Self {
+        Self {
+            kind: SyntaxErrorKind::Lex(kind),
+            range,
+        }
+    }
+
+    pub fn parse(message: impl Into<String>, range: TextRange) -> Self {
+        Self {
+            kind: SyntaxErrorKind::Parse(message.into()),
+            range,
+        }
+    }
 }
 
 /// The result of parsing a file: a green tree (cheap to clone and compare) and the errors found.
@@ -119,10 +152,7 @@ pub fn parse_with_level(text: &str, level: LanguageLevel) -> Parse {
         let len = u32::try_from(e.len)
             .map(TextSize::from)
             .unwrap_or(TextSize::from(u32::MAX));
-        SyntaxError {
-            message: e.message.to_string(),
-            range: TextRange::at(offset, len),
-        }
+        SyntaxError::lex(e.kind, TextRange::at(offset, len))
     }));
     errors.sort_by_key(|e| (e.range.start(), e.range.end()));
 

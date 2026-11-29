@@ -57,8 +57,8 @@ pub use symbols::{
     is_type_use_nullability_annotation,
 };
 pub use syntax::{
-    LanguageLevel, Parse, Release, SyntaxError, SyntaxNode, TextRange, TextSize,
-    parse_shebang_level,
+    LanguageLevel, LexErrorKind, Parse, Release, SyntaxError, SyntaxErrorKind, SyntaxNode,
+    TextRange, TextSize, parse_shebang_level,
 };
 pub use ty::{
     Nullability, PrimitiveType, Substitution, Ty, TypeArg, WildcardBound, apply_nullness_scope,
@@ -528,7 +528,10 @@ mod tests {
         let (db, file_id) = db_with("class Main {");
         let errors = db.syntax_errors(file_id);
         assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].message, "expected '}'");
+        assert_eq!(
+            errors[0].kind,
+            SyntaxErrorKind::Parse("expected '}'".to_string())
+        );
     }
 
     #[test]
@@ -548,7 +551,10 @@ mod tests {
         db.set_file_language_level(file_id, LanguageLevel::new(Release::JAVA_11, false));
         let errors = db.syntax_errors(file_id);
         assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].message, "records require language level 16");
+        assert_eq!(
+            errors[0].kind,
+            SyntaxErrorKind::Parse("records require language level 16".to_string())
+        );
     }
 
     #[test]

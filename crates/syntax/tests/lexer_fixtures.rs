@@ -29,7 +29,7 @@ fn render(case: &Case) -> Vec<String> {
         }
         while let Some(error) = errors.next_if(|e| e.offset == offset) {
             let (line, col) = line_col(source, error.offset);
-            lines.push(format!("error: {} @ {line}:{col}", error.message));
+            lines.push(format!("error: {:?} @ {line}:{col}", error.kind));
         }
         offset += token.len;
     }

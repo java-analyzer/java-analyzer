@@ -86,7 +86,7 @@ fn realistic_nesting_is_accepted_and_absurd_nesting_is_reported() {
         syntax::parse(text)
             .errors()
             .iter()
-            .map(|e| e.message.clone())
+            .map(|e| e.kind.to_string())
             .collect()
     };
 

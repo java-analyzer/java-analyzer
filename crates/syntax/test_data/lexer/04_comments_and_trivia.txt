@@ -85,7 +85,7 @@ WHITESPACE " " @ 1:8
 L_CURLY "{" @ 1:9
 WHITESPACE "\n" @ 1:10
 BLOCK_COMMENT "/* never closed\n}\n" @ 2:1
-error: unterminated block comment @ 2:1
+error: UnterminatedBlockComment @ 2:1
 
 =====
 Mixed spaces and tabs form one whitespace token

@@ -1,4 +1,4 @@
-use hir::{FileId, SourceDatabase, WorkspaceLayout};
+use hir::{FileId, LexErrorKind, SourceDatabase, SyntaxError, SyntaxErrorKind, WorkspaceLayout};
 use syntax::TextRange;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,11 +25,73 @@ pub struct Diagnostic {
     pub help: Option<String>,
 }
 
-/// Classifies a raw lexer/parser/language-level message into `(code, message, help)`.
+/// Classifies a lexical error kind into `(code, message, help)`.
+pub fn classify_lex_error(kind: LexErrorKind) -> (&'static str, &'static str, Option<&'static str>) {
+    match kind {
+        LexErrorKind::UnterminatedBlockComment => (
+            "syntax/unclosed-comment",
+            "unclosed comment",
+            Some("close the block comment with `*/`"),
+        ),
+        LexErrorKind::UnterminatedStringLiteral => (
+            "syntax/unclosed-literal",
+            "unclosed string literal",
+            Some("add a closing `\"` before the end of the line"),
+        ),
+        LexErrorKind::UnterminatedCharacterLiteral => (
+            "syntax/unclosed-literal",
+            "unclosed character literal",
+            Some("add a closing `'` on the same line"),
+        ),
+        LexErrorKind::UnterminatedTextBlock => (
+            "syntax/unclosed-literal",
+            "unclosed text block",
+            Some("add a closing `\"\"\"` delimiter"),
+        ),
+        LexErrorKind::MissingTextBlockLineTerminator => (
+            "syntax/unclosed-literal",
+            "illegal text block open delimiter, missing line terminator",
+            Some("start text block content on a new line after `\"\"\"`"),
+        ),
+        LexErrorKind::InvalidEscapeSequence => (
+            "syntax/parse-error",
+            "illegal escape character",
+            Some("use a valid escape sequence (`\\n`, `\\t`, `\\\"`, `\\\\`, or `\\uXXXX`)"),
+        ),
+        LexErrorKind::MissingBinaryDigits => (
+            "syntax/parse-error",
+            "binary numbers must contain at least one binary digit",
+            Some("add at least one binary digit (`0` or `1`) after `0b`"),
+        ),
+        LexErrorKind::MissingHexDigits => (
+            "syntax/parse-error",
+            "hexadecimal numbers must contain at least one hexadecimal digit",
+            Some("add at least one hexadecimal digit (`0`-`9`, `a`-`f`) after `0x`"),
+        ),
+        LexErrorKind::UnexpectedCharacter => (
+            "syntax/illegal-start",
+            "unexpected character",
+            None,
+        ),
+    }
+}
+
+/// Classifies a [`SyntaxError`] into `(code, message, help)`.
+pub fn classify_syntax_error(error: &SyntaxError) -> (&'static str, String, Option<String>) {
+    match &error.kind {
+        SyntaxErrorKind::Lex(kind) => {
+            let (code, message, help) = classify_lex_error(*kind);
+            (code, message.to_string(), help.map(str::to_string))
+        }
+        SyntaxErrorKind::Parse(msg) => classify_parse_error(msg),
+    }
+}
+
+/// Classifies a raw parser/language-level message into `(code, message, help)`.
 ///
 /// Primary messages use familiar `javac`-like phrasing without internal `SyntaxKind` names
 /// or trailing periods on single-sentence messages.
-pub fn classify_syntax_error(raw_message: &str) -> (&'static str, String, Option<String>) {
+pub fn classify_parse_error(raw_message: &str) -> (&'static str, String, Option<String>) {
     let trimmed = raw_message.trim();
 
     if let Some(prefix) = trimmed.strip_suffix("; enable preview") {
@@ -77,31 +139,6 @@ pub fn classify_syntax_error(raw_message: &str) -> (&'static str, String, Option
     }
 
     match trimmed {
-        "unterminated block comment" => (
-            "syntax/unclosed-comment",
-            "unclosed comment".to_string(),
-            Some("close the block comment with `*/`".to_string()),
-        ),
-        "unterminated string literal" => (
-            "syntax/unclosed-literal",
-            "unclosed string literal".to_string(),
-            Some("add a closing `\"` before the end of the line".to_string()),
-        ),
-        "unterminated character literal" => (
-            "syntax/unclosed-literal",
-            "unclosed character literal".to_string(),
-            Some("add a closing `'` on the same line".to_string()),
-        ),
-        "unterminated text block" => (
-            "syntax/unclosed-literal",
-            "unclosed text block".to_string(),
-            Some("add a closing `\"\"\"` delimiter".to_string()),
-        ),
-        "expected line terminator after '\"\"\"'" => (
-            "syntax/unclosed-literal",
-            "illegal text block open delimiter, missing line terminator".to_string(),
-            Some("start text block content on a new line after `\"\"\"`".to_string()),
-        ),
         "expected an expression" => (
             "syntax/illegal-start",
             "illegal start of expression".to_string(),
@@ -122,9 +159,7 @@ pub fn classify_syntax_error(raw_message: &str) -> (&'static str, String, Option
             "unmatched '}'".to_string(),
             Some("remove the extra `}` or add a matching `{`".to_string()),
         ),
-        "unexpected token" | "unexpected character" => {
-            ("syntax/illegal-start", trimmed.to_string(), None)
-        }
+        "unexpected token" => ("syntax/illegal-start", trimmed.to_string(), None),
         _ if trimmed.starts_with("unexpected '") => (
             "syntax/illegal-start",
             trimmed.to_string(),
@@ -218,7 +253,7 @@ pub fn diagnostics_with_layout(
         .syntax_errors(file_id)
         .iter()
         .map(|error| {
-            let (code, message, help) = classify_syntax_error(&error.message);
+            let (code, message, help) = classify_syntax_error(error);
             Diagnostic {
                 code,
                 range: error.range,

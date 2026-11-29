@@ -25,9 +25,9 @@
           (LITERAL (TEXT_BLOCK "\"\"\"\n        bad \\q escape\n        \"\"\"")))
         (SEMICOLON ";")))))
 (errors
-  (error "unterminated string literal" "2:16..2:30")
+  (error "UnterminatedStringLiteral" "2:16..2:30")
   (error "expected ';'" "2:30..2:30")
-  (error "expected hexadecimal digits" "3:13..3:15")
-  (error "invalid escape sequence" "4:17..6:12")
+  (error "MissingHexDigits" "3:13..3:15")
+  (error "InvalidEscapeSequence" "4:17..6:12")
   (error "expected '}'" "6:13..6:13")
-  (error "unterminated block comment" "7:5..9:1"))
+  (error "UnterminatedBlockComment" "7:5..9:1"))

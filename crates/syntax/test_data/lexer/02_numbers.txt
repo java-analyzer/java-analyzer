@@ -93,6 +93,6 @@ Hex and binary without digits
 0b
 ---
 INT_NUMBER "0x" @ 1:1
-error: expected hexadecimal digits @ 1:1
+error: MissingHexDigits @ 1:1
 INT_NUMBER "0b" @ 2:1
-error: expected binary digits @ 2:1
+error: MissingBinaryDigits @ 2:1

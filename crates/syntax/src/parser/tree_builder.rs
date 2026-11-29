@@ -150,7 +150,7 @@ impl Builder<'_> {
                 None => TextRange::empty(size(self.text.len())),
             }
         };
-        self.errors.push(SyntaxError { message, range });
+        self.errors.push(SyntaxError::parse(message, range));
     }
 }
 

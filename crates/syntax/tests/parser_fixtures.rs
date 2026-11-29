@@ -19,7 +19,7 @@ mod support;
 
 use rowan::NodeOrToken;
 use support::{PairCase, line_col, sexp::Sexp};
-use syntax::SyntaxNode;
+use syntax::{SyntaxErrorKind, SyntaxNode};
 
 fn node_to_sexp(node: &SyntaxNode, include_trivia: bool) -> Sexp {
     let mut items = vec![Sexp::atom(format!("{:?}", node.kind()))];
@@ -60,7 +60,7 @@ fn render(case: &PairCase) -> Vec<Sexp> {
             let (end_line, end_col) = line_col(source, usize::from(error.range.end()));
             errors.push(Sexp::list([
                 Sexp::atom("error"),
-                Sexp::string(&error.message),
+                Sexp::string(error.kind.to_string()),
                 Sexp::string(format!("{start_line}:{start_col}..{end_line}:{end_col}")),
             ]));
         }
@@ -149,7 +149,9 @@ fn every_feature_table_entry_is_gated_at_its_boundary_levels() {
             stable.number()
         );
         assert!(
-            errors.iter().any(|e| e.message == expected_before),
+            errors
+                .iter()
+                .any(|e| e.kind == SyntaxErrorKind::Parse(expected_before.clone())),
             "{id} at {before:?}: expected {expected_before:?}, got {errors:?}"
         );
 
@@ -163,7 +165,9 @@ fn every_feature_table_entry_is_gated_at_its_boundary_levels() {
                 edge.number()
             );
             assert!(
-                errors_off.iter().any(|e| e.message == expected_preview),
+                errors_off
+                    .iter()
+                    .any(|e| e.kind == SyntaxErrorKind::Parse(expected_preview.clone())),
                 "{id} at {off:?}: expected {expected_preview:?}, got {errors_off:?}"
             );
 
@@ -208,9 +212,12 @@ fn every_feature_table_entry_is_gated_at_its_boundary_levels() {
             .errors()
             .to_vec();
         assert!(
-            errors
-                .iter()
-                .any(|e| e.message == "unnamed variables and patterns require language level 22"),
+            errors.iter().any(|e| {
+                e.kind
+                    == SyntaxErrorKind::Parse(
+                        "unnamed variables and patterns require language level 22".to_string(),
+                    )
+            }),
             "expected unnamed-variables error at Java 8 for {pattern_src:?}, got {errors:?}"
         );
     }

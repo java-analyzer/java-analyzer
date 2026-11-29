@@ -30,7 +30,13 @@ const LEAKED_SYNTAX_KINDS: &[&str] = &[
     "WHITESPACE",
 ];
 
-const LEAKED_DEBUG_FRAGMENTS: &[&str] = &["Some(", "Ty::", "SmolStr", "SyntaxKind::"];
+const LEAKED_DEBUG_FRAGMENTS: &[&str] = &[
+    "Some(",
+    "Ty::",
+    "SmolStr",
+    "SyntaxKind::",
+    "LexErrorKind",
+];
 
 /// A structural UX quality violation detected on an emitted [`Diagnostic`].
 #[derive(Debug, Clone, PartialEq, Eq)]

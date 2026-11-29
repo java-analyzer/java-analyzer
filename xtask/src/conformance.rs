@@ -335,7 +335,7 @@ pub fn check_file_with_level(
             .take(MAX_ERRORS_KEPT)
             .map(|e| {
                 let (line, col) = line_col(&text, usize::from(e.range.start()));
-                format!("{line}:{col} {}", e.message)
+                format!("{line}:{col} {}", ide::classify_syntax_error(e).1)
             })
             .collect();
         Outcome::Errors {

@@ -13,10 +13,24 @@ pub struct Token {
     pub len: usize,
 }
 
+/// Kind of a lexical error detected while scanning Java source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LexErrorKind {
+    UnterminatedBlockComment,
+    UnterminatedStringLiteral,
+    UnterminatedCharacterLiteral,
+    UnterminatedTextBlock,
+    MissingTextBlockLineTerminator,
+    InvalidEscapeSequence,
+    MissingBinaryDigits,
+    MissingHexDigits,
+    UnexpectedCharacter,
+}
+
 /// A lexical error, located by byte offset into the input.
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct LexError {
-    pub message: &'static str,
+    pub kind: LexErrorKind,
     pub offset: usize,
     pub len: usize,
 }
@@ -37,9 +51,9 @@ pub fn lex_with_errors(input: &str) -> (Vec<Token>, Vec<LexError>) {
     while pos < input.len() {
         let (kind, len, error) = next_token(&input[pos..]);
         debug_assert!(len > 0 && input.is_char_boundary(pos + len));
-        if let Some(message) = error {
+        if let Some(err_kind) = error {
             errors.push(LexError {
-                message,
+                kind: err_kind,
                 offset: pos,
                 len,
             });
@@ -50,7 +64,7 @@ pub fn lex_with_errors(input: &str) -> (Vec<Token>, Vec<LexError>) {
     (tokens, errors)
 }
 
-type Lexed = (SyntaxKind, usize, Option<&'static str>);
+type Lexed = (SyntaxKind, usize, Option<LexErrorKind>);
 
 fn next_token(rest: &str) -> Lexed {
     let Some(c) = rest.chars().next() else {
@@ -70,12 +84,22 @@ fn next_token(rest: &str) -> Lexed {
             None => (
                 BLOCK_COMMENT,
                 rest.len(),
-                Some("unterminated block comment"),
+                Some(LexErrorKind::UnterminatedBlockComment),
             ),
         },
         '"' if rest.starts_with("\"\"\"") => text_block(rest),
-        '"' => quoted(rest, '"', STRING_LITERAL, "unterminated string literal"),
-        '\'' => quoted(rest, '\'', CHAR_LITERAL, "unterminated character literal"),
+        '"' => quoted(
+            rest,
+            '"',
+            STRING_LITERAL,
+            LexErrorKind::UnterminatedStringLiteral,
+        ),
+        '\'' => quoted(
+            rest,
+            '\'',
+            CHAR_LITERAL,
+            LexErrorKind::UnterminatedCharacterLiteral,
+        ),
         '0'..='9' => number(rest),
         '.' if rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit) => number(rest),
         c if is_ident_start(c) => {
@@ -89,7 +113,7 @@ fn next_token(rest: &str) -> Lexed {
                     return (*kind, text.len(), None);
                 }
             }
-            (ERROR, c.len_utf8(), Some("unexpected character"))
+            (ERROR, c.len_utf8(), Some(LexErrorKind::UnexpectedCharacter))
         }
     }
 }
@@ -109,7 +133,7 @@ fn is_ident_continue(c: char) -> bool {
 }
 
 /// Lexes a string or char literal. An unterminated literal stops before the line terminator.
-fn quoted(rest: &str, quote: char, kind: SyntaxKind, unterminated: &'static str) -> Lexed {
+fn quoted(rest: &str, quote: char, kind: SyntaxKind, unterminated: LexErrorKind) -> Lexed {
     let mut chars = rest.char_indices().skip(1).peekable();
     while let Some((i, c)) = chars.next() {
         match c {
@@ -140,7 +164,7 @@ fn text_block(rest: &str) -> Lexed {
     while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | 0x0c) {
         i += 1;
     }
-    let mut error: Option<&'static str> = None;
+    let mut error: Option<LexErrorKind> = None;
     match bytes.get(i) {
         Some(b'\n') => i += 1,
         Some(b'\r') => {
@@ -149,8 +173,8 @@ fn text_block(rest: &str) -> Lexed {
                 i += 1;
             }
         }
-        Some(_) => error = Some("expected line terminator after '\"\"\"'"),
-        None => return (TEXT_BLOCK, rest.len(), Some("unterminated text block")),
+        Some(_) => error = Some(LexErrorKind::MissingTextBlockLineTerminator),
+        None => return (TEXT_BLOCK, rest.len(), Some(LexErrorKind::UnterminatedTextBlock)),
     }
 
     while i < bytes.len() {
@@ -159,7 +183,7 @@ fn text_block(rest: &str) -> Lexed {
             b'\\' => {
                 i += 1;
                 let Some(c) = rest[i..].chars().next() else {
-                    return (TEXT_BLOCK, rest.len(), Some("unterminated text block"));
+                    return (TEXT_BLOCK, rest.len(), Some(LexErrorKind::UnterminatedTextBlock));
                 };
                 match c {
                     'b' | 't' | 'n' | 'f' | 'r' | 's' | '"' | '\'' | '\\' | '0'..='7' | '\n' => {
@@ -181,13 +205,13 @@ fn text_block(rest: &str) -> Lexed {
                         if hex_ok {
                             i += 4;
                         } else if error.is_none() {
-                            error = Some("invalid escape sequence");
+                            error = Some(LexErrorKind::InvalidEscapeSequence);
                         }
                     }
                     _ => {
                         i += c.len_utf8();
                         if error.is_none() {
-                            error = Some("invalid escape sequence");
+                            error = Some(LexErrorKind::InvalidEscapeSequence);
                         }
                     }
                 }
@@ -200,7 +224,7 @@ fn text_block(rest: &str) -> Lexed {
             }
         }
     }
-    (TEXT_BLOCK, rest.len(), Some("unterminated text block"))
+    (TEXT_BLOCK, rest.len(), Some(LexErrorKind::UnterminatedTextBlock))
 }
 
 /// Advances over bytes matching `pred` or `_` separators.
@@ -219,7 +243,7 @@ fn number(rest: &str) -> Lexed {
     }
     if b[0] == b'0' && matches!(b.get(1), Some(b'b' | b'B')) {
         let i = skip(b, 2, |c| matches!(c, b'0' | b'1'));
-        let error = (i == 2).then_some("expected binary digits");
+        let error = (i == 2).then_some(LexErrorKind::MissingBinaryDigits);
         return if matches!(b.get(i), Some(b'l' | b'L')) {
             (LONG_NUMBER, i + 1, error)
         } else {
@@ -269,7 +293,7 @@ fn number(rest: &str) -> Lexed {
 
 fn hex_number(b: &[u8]) -> Lexed {
     let mut i = skip(b, 2, u8::is_ascii_hexdigit);
-    let error = (i == 2).then_some("expected hexadecimal digits");
+    let error = (i == 2).then_some(LexErrorKind::MissingHexDigits);
     let mut is_float = false;
     if b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(u8::is_ascii_hexdigit) {
         is_float = true;

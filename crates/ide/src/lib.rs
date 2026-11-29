@@ -21,20 +21,21 @@ pub use completion::{
     completions, resolve_completion_doc,
 };
 pub use diagnostics::{
-    Diagnostic, RelatedInformation, Severity, classify_syntax_error, diagnostics,
-    diagnostics_with_layout,
+    Diagnostic, RelatedInformation, Severity, classify_lex_error, classify_parse_error,
+    classify_syntax_error, diagnostics, diagnostics_with_layout,
 };
 pub use document_symbols::{StructureNode, SymbolKind, document_symbols};
 pub use hir::{
     AstId, BinaryMemberSymbol, BinaryModuleInfo, BinaryOrigin, BinaryTarget, BinaryTypeSymbol,
     Cancellable, Cancelled, ClassfileError, ClasspathIndex, DeltaSet, FileId, FileOrigin,
-    JpmsExports, JpmsModuleSummary, JpmsRequires, LanguageLevel, MemberKind, ModuleData,
-    ModuleDelta, ModuleDependency, ModuleGraphData, ModuleId, ModuleScopeConfig, ModuleTarget,
-    Nullability, NullabilitySource, NullnessScope, ParamSummary, ParsedClassfile, Release,
-    ResourceRoot, RootScope, SmolStr, SourceRoot, TypeKind, Visibility, WorkspaceDelta,
-    WorkspaceLayout, ast_id_from_u32, ast_id_to_u32, infer_workspace_layout_from_sources,
-    is_path_within, mrjar_release_from_path, normalize_rel_path, parse_class_bytes,
-    parse_manifest_multi_release, parse_shebang_level, select_mrjar_entries,
+    JpmsExports, JpmsModuleSummary, JpmsRequires, LanguageLevel, LexErrorKind, MemberKind,
+    ModuleData, ModuleDelta, ModuleDependency, ModuleGraphData, ModuleId, ModuleScopeConfig,
+    ModuleTarget, Nullability, NullabilitySource, NullnessScope, ParamSummary, ParsedClassfile,
+    Release, ResourceRoot, RootScope, SmolStr, SourceRoot, SyntaxError, SyntaxErrorKind,
+    TypeKind, Visibility, WorkspaceDelta, WorkspaceLayout, ast_id_from_u32, ast_id_to_u32,
+    infer_workspace_layout_from_sources, is_path_within, mrjar_release_from_path,
+    normalize_rel_path, parse_class_bytes, parse_manifest_multi_release, parse_shebang_level,
+    select_mrjar_entries,
 };
 pub use hover::{HoverResult, hover};
 pub use navigation::{

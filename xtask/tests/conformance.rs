@@ -137,7 +137,7 @@ fn error_details_are_kept_for_triage() {
     match conformance::check_file(text, Duration::from_secs(5)) {
         Outcome::Errors { count, first } => {
             assert_eq!(count, 1);
-            assert_eq!(first, ["2:10 expected ';'"]);
+            assert_eq!(first, ["2:10 ';' expected"]);
         }
         other => panic!("{other:?}"),
     }
@@ -225,7 +225,7 @@ fn report_files_are_written_with_the_documented_schema() {
     );
     assert!(markdown.contains("`Bad.java`"));
     assert!(
-        markdown.contains("expected '}'"),
+        markdown.contains("'}' expected"),
         "the first-error histogram is shown: {markdown}"
     );
 

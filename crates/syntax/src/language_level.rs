@@ -359,7 +359,7 @@ pub(crate) fn check_feature_gates(
 
     let mut report = |feature: &Feature, range| {
         if let Some(message) = feature.diagnostic(level) {
-            errors.push(SyntaxError { message, range });
+            errors.push(SyntaxError::parse(message, range));
         }
     };
 

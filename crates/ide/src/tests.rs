@@ -459,7 +459,7 @@ fn lexical_errors_become_diagnostics() {
 #[test]
 fn classify_syntax_error_covers_all_categories() {
     assert_eq!(
-        classify_syntax_error("expected ';'"),
+        classify_parse_error("expected ';'"),
         (
             "syntax/expected-token",
             "';' expected".to_string(),
@@ -467,15 +467,23 @@ fn classify_syntax_error_covers_all_categories() {
         )
     );
     assert_eq!(
-        classify_syntax_error("unterminated string literal").0,
+        classify_syntax_error(&SyntaxError::lex(
+            LexErrorKind::UnterminatedStringLiteral,
+            TextRange::empty(0.into())
+        ))
+        .0,
         "syntax/unclosed-literal"
     );
     assert_eq!(
-        classify_syntax_error("unterminated block comment").0,
+        classify_syntax_error(&SyntaxError::lex(
+            LexErrorKind::UnterminatedBlockComment,
+            TextRange::empty(0.into())
+        ))
+        .0,
         "syntax/unclosed-comment"
     );
     assert_eq!(
-        classify_syntax_error("expected an expression"),
+        classify_parse_error("expected an expression"),
         (
             "syntax/illegal-start",
             "illegal start of expression".to_string(),
@@ -483,7 +491,10 @@ fn classify_syntax_error_covers_all_categories() {
         )
     );
     assert_eq!(
-        classify_syntax_error("records require language level 16"),
+        classify_syntax_error(&SyntaxError::parse(
+            "records require language level 16",
+            TextRange::empty(0.into())
+        )),
         (
             "syntax/feature-not-supported",
             "records require language level 16".to_string(),
@@ -491,7 +502,7 @@ fn classify_syntax_error_covers_all_categories() {
         )
     );
     assert_eq!(
-        classify_syntax_error("records are a preview feature in java 14; enable preview"),
+        classify_parse_error("records are a preview feature in java 14; enable preview"),
         (
             "syntax/preview-required",
             "records are a preview feature in Java 14".to_string(),
@@ -499,9 +510,99 @@ fn classify_syntax_error_covers_all_categories() {
         )
     );
     assert_eq!(
-        classify_syntax_error("expression is too long").0,
+        classify_parse_error("expression is too long").0,
         "syntax/parse-error"
     );
+}
+
+#[test]
+fn lexical_error_kinds_produce_ux_valid_diagnostics() {
+    let cases: &[(LexErrorKind, &str, &str, &str, Option<&str>)] = &[
+        (
+            LexErrorKind::UnterminatedBlockComment,
+            "class A { /* unclosed",
+            "syntax/unclosed-comment",
+            "unclosed comment",
+            Some("close the block comment with `*/`"),
+        ),
+        (
+            LexErrorKind::UnterminatedStringLiteral,
+            "class A { String s = \"unclosed\n; }",
+            "syntax/unclosed-literal",
+            "unclosed string literal",
+            Some("add a closing `\"` before the end of the line"),
+        ),
+        (
+            LexErrorKind::UnterminatedCharacterLiteral,
+            "class A { char c = 'a\n; }",
+            "syntax/unclosed-literal",
+            "unclosed character literal",
+            Some("add a closing `'` on the same line"),
+        ),
+        (
+            LexErrorKind::UnterminatedTextBlock,
+            "class A { String s = \"\"\"\nunclosed",
+            "syntax/unclosed-literal",
+            "unclosed text block",
+            Some("add a closing `\"\"\"` delimiter"),
+        ),
+        (
+            LexErrorKind::MissingTextBlockLineTerminator,
+            "class A { String s = \"\"\"hello\"\"\"; }",
+            "syntax/unclosed-literal",
+            "illegal text block open delimiter, missing line terminator",
+            Some("start text block content on a new line after `\"\"\"`"),
+        ),
+        (
+            LexErrorKind::InvalidEscapeSequence,
+            "class A { String s = \"\"\"\n\\q\n\"\"\"; }",
+            "syntax/parse-error",
+            "illegal escape character",
+            Some("use a valid escape sequence (`\\n`, `\\t`, `\\\"`, `\\\\`, or `\\uXXXX`)"),
+        ),
+        (
+            LexErrorKind::MissingBinaryDigits,
+            "class A { int x = 0b; }",
+            "syntax/parse-error",
+            "binary numbers must contain at least one binary digit",
+            Some("add at least one binary digit (`0` or `1`) after `0b`"),
+        ),
+        (
+            LexErrorKind::MissingHexDigits,
+            "class A { int x = 0x; }",
+            "syntax/parse-error",
+            "hexadecimal numbers must contain at least one hexadecimal digit",
+            Some("add at least one hexadecimal digit (`0`-`9`, `a`-`f`) after `0x`"),
+        ),
+        (
+            LexErrorKind::UnexpectedCharacter,
+            "class A { § }",
+            "syntax/illegal-start",
+            "unexpected character",
+            None,
+        ),
+    ];
+
+    for &(kind, src, expected_code, expected_msg, expected_help) in cases {
+        let (code, msg, help) = classify_lex_error(kind);
+        assert_eq!(code, expected_code, "{kind:?}");
+        assert_eq!(msg, expected_msg, "{kind:?}");
+        assert_eq!(help, expected_help, "{kind:?}");
+
+        let (db, file_id) = db_with(src);
+        let diags = diagnostics(&db, file_id);
+        let violations = diag_snapshot::check_ux_invariants(src, &diags);
+        assert!(
+            violations.is_empty(),
+            "UX violations for {kind:?} on {src:?}: {violations:?}"
+        );
+        assert!(
+            diags.iter().any(|d| d.code == expected_code
+                && d.message == expected_msg
+                && d.help.as_deref() == expected_help),
+            "expected ({expected_code}, {expected_msg:?}, {expected_help:?}) for {kind:?}, got {diags:?}"
+        );
+    }
 }
 
 #[test]
