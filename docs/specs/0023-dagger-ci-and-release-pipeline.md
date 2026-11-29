@@ -177,7 +177,7 @@ All workspace inputs use `@argument({ defaultPath: "/", ignore: [...] })` exclud
 ### 4. GitHub Actions Workflows After Migration
 
 1. **`.github/workflows/ci.yml`:**
-   - Collapses the 3 separate `rust`, `zed`, and `vscode` jobs into a single `ci` job running `dagger/dagger-for-github@v8` with `call: ci` and `EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max`.
+   - Collapses the 3 separate `rust`, `zed`, and `vscode` jobs into a single `ci` job running `dagger/dagger-for-github@v8.4.1` with `call: ci` and `EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max`.
    - Eliminates host Node/Rust/Swatinem setup boilerplate and Node 20 action deprecation churn where possible.
 2. **`.github/workflows/nightly.yml`:**
    - Retains the fast (<3s) `check-changes` job comparing `$GITHUB_SHA` against `BUILD_INFO.json` on the `nightly` release (ignoring `CONFORMANCE.md`-only refresh commits so automated report updates never re-trigger the next night's build, while honoring a `workflow_dispatch` `force` override).

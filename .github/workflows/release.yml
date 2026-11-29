@@ -56,8 +56,9 @@ jobs:
             echo "is_nightly=false" >> "$GITHUB_OUTPUT"
             echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
           fi
+          mkdir -p target/release-notes
       - name: Verify manifests and generate release notes via Dagger
-        uses: dagger/dagger-for-github@v8
+        uses: dagger/dagger-for-github@v8.4.1
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
@@ -87,7 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build, package, and smoke-test static musl archive via Dagger
-        uses: dagger/dagger-for-github@v8
+        uses: dagger/dagger-for-github@v8.4.1
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
@@ -206,7 +207,7 @@ jobs:
         id: vsix
         run: echo "version=$(jq -r '.version' editors/vscode/package.json)" >> "$GITHUB_OUTPUT"
       - name: Compile and package VSIX via Dagger
-        uses: dagger/dagger-for-github@v8
+        uses: dagger/dagger-for-github@v8.4.1
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:

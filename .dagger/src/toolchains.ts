@@ -30,8 +30,13 @@ export function rustBase(): Container {
     .withMountedCache(
       "/usr/local/cargo/registry",
       dag.cacheVolume("ja-cargo-registry"),
+      { sharing: CacheSharingMode.Locked },
     )
-    .withMountedCache("/usr/local/cargo/git", dag.cacheVolume("ja-cargo-git"))
+    .withMountedCache(
+      "/usr/local/cargo/git",
+      dag.cacheVolume("ja-cargo-git"),
+      { sharing: CacheSharingMode.Locked },
+    )
 }
 
 export function rustWorkspace(source: Directory, targetCacheKey: string): Container {
