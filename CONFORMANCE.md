@@ -1,8 +1,8 @@
 # Java Analyzer Conformance & Verification Report
 
-**Date:** 2026-11-27  
-**Workspace Revision:** `puxlyvpt (e174893a, docs(spec): add Dagger CI and release spec 0023)`  
-**Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **35,089 Java files**.
+**Date:** 2026-11-29  
+**Workspace Revision:** `6eac657e6bac159b191454716bd6dd7b9c603f7d`  
+**Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **35,091 Java files**.
 
 ---
 
@@ -64,23 +64,23 @@ Executed across 5 corpora (**15,035 Java files**, **15,030 conforming**).
 
 ## 3. Workspace Structure & Indexing Corpus (`mise run workspace-corpus`)
 
-Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,054 Java files**, **31,971 indexed types**, **0 conflicts**, **6,730 ms** total).
+Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,056 Java files**, **31,982 indexed types**, **0 conflicts**, **22,805 ms** total).
 
 | Repository | Build | Release | Modules | Files | Types | Parse Errors | Pkg Mismatches | Conflicts | Time (ms) |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| `commons-lang` | maven | Java 8 | 1 | 646 | 1,215 | 0 | 0 | 0 | 417 |
-| `gson` | maven | Java 8 | 7 | 268 | 736 | 2 | 0 | 0 | 129 |
-| `junit-framework` | gradle | Java 27 | 37 | 1,814 | 3,910 | 0 | 1 | 0 | 409 |
-| `ant-ivy` | ant | Java 8 | 17 | 667 | 865 | 0 | 0 | 0 | 285 |
-| `ant` | ant | Java 8 | 12 | 1,338 | 1,820 | 1 | 0 | 0 | 498 |
-| `tomcat` | ant | Java 25 | 8 | 3,299 | 5,868 | 0 | 0 | 0 | 1,213 |
-| `bach` | none | Java 27 | 4 | 27 | 32 | 0 | 0 | 0 | 4 |
-| `jbang-catalog` | none | Java 27 | 3 | 14 | 24 | 0 | 0 | 0 | 7 |
-| `checkstyle` | maven | Java 21 | 1 | 3,705 | 5,728 | 0 | 5 | 0 | 731 |
-| `jackson-core` | maven | Java 27 | 2 | 472 | 636 | 0 | 0 | 0 | 196 |
-| `error-prone` | maven | Java 27 | 8 | 2,111 | 2,895 | 0 | 120 | 0 | 532 |
-| `jfx` | gradle | Java 27 | 59 | 5,693 | 8,242 | 0 | 1 | 0 | 2,309 |
-| **Total** | | | **159** | **20,054** | **31,971** | **3** | **127** | **0** | **6,730** |
+| `commons-lang` | maven | Java 8 | 1 | 646 | 1,215 | 0 | 0 | 0 | 2,292 |
+| `gson` | maven | Java 8 | 7 | 270 | 747 | 2 | 0 | 0 | 739 |
+| `junit-framework` | gradle | Java 27 | 37 | 1,814 | 3,910 | 0 | 1 | 0 | 2,115 |
+| `ant-ivy` | ant | Java 8 | 17 | 667 | 865 | 0 | 0 | 0 | 1,262 |
+| `ant` | ant | Java 8 | 12 | 1,338 | 1,820 | 1 | 0 | 0 | 2,488 |
+| `tomcat` | ant | Java 25 | 8 | 3,299 | 5,868 | 0 | 0 | 0 | 3,526 |
+| `bach` | none | Java 27 | 4 | 27 | 32 | 0 | 0 | 0 | 42 |
+| `jbang-catalog` | none | Java 27 | 3 | 14 | 24 | 0 | 0 | 0 | 27 |
+| `checkstyle` | maven | Java 21 | 1 | 3,705 | 5,728 | 0 | 5 | 0 | 1,989 |
+| `jackson-core` | maven | Java 27 | 2 | 472 | 636 | 0 | 0 | 0 | 882 |
+| `error-prone` | maven | Java 27 | 8 | 2,111 | 2,895 | 0 | 120 | 0 | 2,072 |
+| `jfx` | gradle | Java 27 | 59 | 5,693 | 8,242 | 0 | 1 | 0 | 5,371 |
+| **Total** | | | **159** | **20,056** | **31,982** | **3** | **127** | **0** | **22,805** |
 
 ### Unexpected Findings
 
