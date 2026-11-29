@@ -135,4 +135,5 @@ flowchart LR
 - **Spec 0016 — Scale, Responsiveness & Editor Polish** `[v0.6.0]`
   - `TextDocumentSyncKind::INCREMENTAL`, request cancellation, background indexing `$/progress` notifications.
   - Packaging & polish for Zed, VSCode, Neovim, and Helix clients ahead of **`v1.0.0`**.
+  - IntelliJ-style embedded language injections in Java strings & text blocks (`@Language`, `// language=...`, `Pattern.compile`, SQL/JSON/RegExp highlighting, validation, and virtual documents; [language-injections.md](plans/language-injections.md)).
   - Optional Go-style transparent, strictly opt-in feature & latency telemetry ([usage-stats-and-opt-in-telemetry.md](plans/usage-stats-and-opt-in-telemetry.md)).
