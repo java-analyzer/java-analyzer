@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run Dagger CI pipeline
-        uses: dagger/dagger-for-github@v8
+        uses: dagger/dagger-for-github@v8.4.1
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
