@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Generate conformance report via Dagger
-        uses: dagger/dagger-for-github@v8
+        uses: dagger/dagger-for-github@v8.4.1
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
@@ -101,7 +101,7 @@ jobs:
             target/conformance/workspace-corpus/*
           if-no-files-found: warn
       - name: Enforce strict conformance verdict
-        uses: dagger/dagger-for-github@v8
+        uses: dagger/dagger-for-github@v8.4.1
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
