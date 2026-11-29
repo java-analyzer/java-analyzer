@@ -7,6 +7,7 @@
 Prior to `v1.0.0`, minor `0.x.0` milestones track cohesive user-facing capability tiers. Until `v1.0.0` readiness:
 - **Clean evolution over legacy shims:** `.java-analyzer.toml`, `javafmt.toml`, and CLI schemas may evolve cleanly across `0.x` releases without carrying backwards-compatibility shims; formal config/CLI backwards-compatibility guarantees begin at **`v1.0.0`**.
 - **Independent formatter packaging:** Because `crates/java-fmt` depends solely on `crates/syntax` (zero Salsa/HIR coupling), `java-fmt` and its drop-in CLI binaries ship in lockstep with workspace releases starting in `v0.5.0` (or earlier if pulled forward).
+- **Mandatory human audit & hand-coded validation before every release:** No release (`v0.2.0` through `v1.0.0`) is cut until the maintainer has manually reviewed the milestone's changes and validated maintainability by implementing a small feature of their own **without AI coding involvement**, culminating in a full-codebase manual audit before `v1.0.0` (see **[release-human-audit-gate.md](plans/release-human-audit-gate.md)**).
 
 | Milestone | Theme | Specs & Deliverables | Status |
 |-----------|-------|----------------------|--------|
@@ -16,7 +17,7 @@ Prior to `v1.0.0`, minor `0.x.0` milestones track cohesive user-facing capabilit
 | **`v0.4.0`** | **Rich Editor Ergonomics** | **0013** (`signatureHelp`, `inlayHint` for `var`/chains/params, `semanticTokens/full`, `foldingRange`) | Planned |
 | **`v0.5.0`** | **Native Java Formatter (`java-fmt`)** | **0014** (`crates/java-fmt` pure CST library + `crates/java-fmt-cli` shipping `java-fmt`, `google-java-format`, `palantir-java-format` entrypoints + LSP `formatting` / `rangeFormatting`) | Planned |
 | **`v0.6.0`** | **Build Ecosystem, Watching & Scale** | **0015** (Maven/Gradle/Ivy/Coursier cache resolution, `didChangeWatchedFiles`, Bazel/Mill/sbt/JBang, `usage-config` unification), **0016** (Incremental sync, cancellation, `$/progress`, client packaging) | Planned |
-| **`v1.0.0`** | **Production Readiness & Stability Guarantee** | Corpus burn-in, 9-repo benchmark sign-off, published editor marketplace extensions, and **config/CLI backwards-compatibility guarantee** | Target |
+| **`v1.0.0`** | **Production Readiness, Human Audit & Stability Guarantee** | **Full-codebase manual human audit & hand-coded validation sign-off** ([release-human-audit-gate.md](plans/release-human-audit-gate.md)), corpus burn-in, 9-repo benchmark sign-off, published editor marketplace extensions, and **config/CLI backwards-compatibility guarantee** | Target (Blocked on Manual Audit) |
 
 ---
 
@@ -138,3 +139,10 @@ flowchart LR
   - Packaging & polish for Zed, VSCode, Neovim, and Helix clients ahead of **`v1.0.0`**.
   - IntelliJ-style embedded language injections in Java strings & text blocks (`@Language`, `// language=...`, `Pattern.compile`, SQL/JSON/RegExp highlighting, validation, and virtual documents; [language-injections.md](plans/language-injections.md)).
   - Optional Go-style transparent, strictly opt-in feature & latency telemetry ([usage-stats-and-opt-in-telemetry.md](plans/usage-stats-and-opt-in-telemetry.md)).
+
+---
+
+## Release Gate: Per-Release Manual Audit, Hand-Coded Validation & `v1.0.0` Sign-Off
+
+- **Every Release (`v0.2.0` → `v1.0.0`+) ([release-human-audit-gate.md](plans/release-human-audit-gate.md))**: Before cutting any release tag, the maintainer manually audits the milestone diff (`<prev-tag>..HEAD`) and implements a small feature **by hand without AI coding involvement** to verify that the codebase remains intuitive and human-maintainable (refactoring/splitting any oversized or opaque modules first).
+- **Blocking `v1.0.0` Gate**: In addition to per-release validation, `v1.0.0` requires a complete end-to-end manual human audit across every crate, CLI/CI pipeline, and editor extension.

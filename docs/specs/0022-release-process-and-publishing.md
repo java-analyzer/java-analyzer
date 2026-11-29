@@ -174,6 +174,15 @@ Shipped as a single universal `java-analyzer-<VER>.vsix`:
 
 ---
 
+### 6. Pre-Release Human Audit & Hand-Coded Validation Gate
+
+Automated CI and nightly conformance are necessary but not sufficient to cut a versioned `v*.*.*` release:
+- Before running `cargo xtask release-prep <VER>` and tagging any release (`v0.2.0` onward), the maintainer performs a **manual audit of the changes since the previous release** and validates human maintainability by **implementing a small feature by hand without AI coding involvement** (refactoring/splitting any oversized or opaque modules first).
+- Before **`v1.0.0`**, the maintainer additionally completes a **full-codebase manual audit** across every crate, build/CI module, and editor client.
+- Tracked in **[release-human-audit-gate.md](../plans/release-human-audit-gate.md)**.
+
+---
+
 ## Verification & Acceptance Criteria (When Implemented)
 
 1. `cargo xtask release-prep --check` passes in CI and unit tests verify version synchronization across `Cargo.toml`, `package.json`, `extension.toml`, and `java-analyzer.usage.kdl`.
