@@ -1,8 +1,8 @@
 # Java Analyzer Conformance & Verification Report
 
-**Date:** 2026-11-29  
-**Workspace Revision:** `6eac657e6bac159b191454716bd6dd7b9c603f7d`  
-**Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **35,091 Java files**.
+**Date:** 2026-11-30  
+**Workspace Revision:** `0799831ea598d14eb46be3c225328a4dcdb2da79`  
+**Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **35,096 Java files**.
 
 ---
 
@@ -12,11 +12,12 @@ Verified with `cargo clippy --workspace --all-targets -- -D warnings` (pass — 
 
 | Crate | Test Suite | Passed | Failed | Ignored |
 |---|---|---:|---:|---:|
-| `hir` | Unit tests (src/lib.rs) | 80 | 0 | 0 |
-| `ide` | Unit tests (src/lib.rs) | 37 | 0 | 0 |
+| `hir` | Unit tests (src/lib.rs) | 92 | 0 | 0 |
+| `ide` | Unit tests (src/lib.rs) | 52 | 0 | 0 |
 | `java-analyzer` | Unit tests (src/lib.rs) | 69 | 0 | 0 |
 | `java-analyzer` | `cli` | 4 | 0 | 0 |
 | `java-analyzer` | `lsp_classpath` | 1 | 0 | 0 |
+| `java-analyzer` | `lsp_completion` | 5 | 0 | 0 |
 | `java-analyzer` | `lsp_diagnostics` | 5 | 0 | 0 |
 | `java-analyzer` | `lsp_document_symbols` | 3 | 0 | 0 |
 | `java-analyzer` | `lsp_generics_inference` | 2 | 0 | 0 |
@@ -36,7 +37,7 @@ Verified with `cargo clippy --workspace --all-targets -- -D warnings` (pass — 
 | `xtask` | `diag_conformance` | 6 | 0 | 0 |
 | `xtask` | `release` | 5 | 0 | 0 |
 | `xtask` | `report` | 12 | 0 | 0 |
-| **Total** | | **309** | **0** | **0** |
+| **Total** | | **341** | **0** | **0** |
 
 ---
 
@@ -64,23 +65,23 @@ Executed across 5 corpora (**15,035 Java files**, **15,030 conforming**).
 
 ## 3. Workspace Structure & Indexing Corpus (`mise run workspace-corpus`)
 
-Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,056 Java files**, **31,982 indexed types**, **0 conflicts**, **22,805 ms** total).
+Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,061 Java files**, **32,000 indexed types**, **0 conflicts**, **29,314 ms** total).
 
 | Repository | Build | Release | Modules | Files | Types | Parse Errors | Pkg Mismatches | Conflicts | Time (ms) |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| `commons-lang` | maven | Java 8 | 1 | 646 | 1,215 | 0 | 0 | 0 | 2,292 |
-| `gson` | maven | Java 8 | 7 | 270 | 747 | 2 | 0 | 0 | 739 |
-| `junit-framework` | gradle | Java 27 | 37 | 1,814 | 3,910 | 0 | 1 | 0 | 2,115 |
-| `ant-ivy` | ant | Java 8 | 17 | 667 | 865 | 0 | 0 | 0 | 1,262 |
-| `ant` | ant | Java 8 | 12 | 1,338 | 1,820 | 1 | 0 | 0 | 2,488 |
-| `tomcat` | ant | Java 25 | 8 | 3,299 | 5,868 | 0 | 0 | 0 | 3,526 |
-| `bach` | none | Java 27 | 4 | 27 | 32 | 0 | 0 | 0 | 42 |
-| `jbang-catalog` | none | Java 27 | 3 | 14 | 24 | 0 | 0 | 0 | 27 |
-| `checkstyle` | maven | Java 21 | 1 | 3,705 | 5,728 | 0 | 5 | 0 | 1,989 |
-| `jackson-core` | maven | Java 27 | 2 | 472 | 636 | 0 | 0 | 0 | 882 |
-| `error-prone` | maven | Java 27 | 8 | 2,111 | 2,895 | 0 | 120 | 0 | 2,072 |
-| `jfx` | gradle | Java 27 | 59 | 5,693 | 8,242 | 0 | 1 | 0 | 5,371 |
-| **Total** | | | **159** | **20,056** | **31,982** | **3** | **127** | **0** | **22,805** |
+| `commons-lang` | maven | Java 8 | 1 | 647 | 1,221 | 0 | 0 | 0 | 2,506 |
+| `gson` | maven | Java 8 | 7 | 270 | 747 | 2 | 0 | 0 | 941 |
+| `junit-framework` | gradle | Java 27 | 37 | 1,814 | 3,910 | 0 | 1 | 0 | 2,596 |
+| `ant-ivy` | ant | Java 8 | 17 | 667 | 865 | 0 | 0 | 0 | 1,619 |
+| `ant` | ant | Java 8 | 12 | 1,338 | 1,820 | 1 | 0 | 0 | 2,772 |
+| `tomcat` | ant | Java 25 | 8 | 3,300 | 5,875 | 0 | 0 | 0 | 4,665 |
+| `bach` | none | Java 27 | 4 | 27 | 32 | 0 | 0 | 0 | 109 |
+| `jbang-catalog` | none | Java 27 | 3 | 14 | 24 | 0 | 0 | 0 | 96 |
+| `checkstyle` | maven | Java 21 | 1 | 3,706 | 5,731 | 0 | 5 | 0 | 2,764 |
+| `jackson-core` | maven | Java 27 | 2 | 474 | 638 | 0 | 0 | 0 | 1,530 |
+| `error-prone` | maven | Java 27 | 8 | 2,111 | 2,895 | 0 | 120 | 0 | 3,104 |
+| `jfx` | gradle | Java 27 | 59 | 5,693 | 8,242 | 0 | 1 | 0 | 6,612 |
+| **Total** | | | **159** | **20,061** | **32,000** | **3** | **127** | **0** | **29,314** |
 
 ### Unexpected Findings
 
