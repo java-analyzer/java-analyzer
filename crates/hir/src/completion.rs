@@ -24,8 +24,8 @@ use crate::{
     item_tree::FileItemTree,
     resolve::{
         self, LocalSymbol, ResolveCtx, ResolvedTarget, collect_positive_patterns,
-        collect_record_pattern, collect_type_pattern, extract_dotted_name_chain,
-        resolve_type_segments, rev_children,
+        collect_preceding_and_patterns, collect_record_pattern, collect_type_pattern,
+        extract_dotted_name_chain, resolve_type_segments, rev_children,
     },
     symbols::{
         ImportKind, extract_field_decl, extract_local_type_symbol, extract_method_or_ctor,
@@ -2192,16 +2192,15 @@ pub fn collect_lexical_locals(
                 for bin in ancestor.descendants().filter(|n| {
                     n.kind() == BINARY_EXPR && has_direct_token_before(n, AMP2, offset_size)
                 }) {
-                    if let Some(amp2) = bin
+                    let ends_with_amp2 = bin
                         .children_with_tokens()
-                        .find(|e| e.as_token().is_some_and(|t| t.kind() == AMP2))
-                        && offset_size >= amp2.text_range().end()
-                        && bin.text_range().end() >= amp2.text_range().end()
-                        && bin.children().count() == 1
-                        && let Some(lhs) = bin.children().next()
-                    {
+                        .filter(|e| !e.as_token().is_some_and(|t| t.kind().is_trivia()))
+                        .last()
+                        .and_then(|e| e.into_token())
+                        .is_some_and(|t| t.kind() == AMP2 && t.text_range().end() <= offset_size);
+                    if ends_with_amp2 {
                         let mut patterns = Vec::new();
-                        collect_positive_patterns(file_id, &lhs, &mut patterns);
+                        collect_preceding_and_patterns(file_id, &bin, offset_size, &mut patterns);
                         for (sym, pat_node) in patterns.into_iter().rev() {
                             push_binding(sym, &pat_node, lexical_depth);
                         }
@@ -2209,17 +2208,10 @@ pub fn collect_lexical_locals(
                 }
             }
             BINARY_EXPR => {
-                if let Some(amp2) = ancestor
-                    .children_with_tokens()
-                    .find(|e| e.as_token().is_some_and(|t| t.kind() == AMP2))
-                    && offset_size >= amp2.text_range().end()
-                    && let Some(lhs) = ancestor.children().next()
-                {
-                    let mut patterns = Vec::new();
-                    collect_positive_patterns(file_id, &lhs, &mut patterns);
-                    for (sym, pat_node) in patterns.into_iter().rev() {
-                        push_binding(sym, &pat_node, lexical_depth);
-                    }
+                let mut patterns = Vec::new();
+                collect_preceding_and_patterns(file_id, &ancestor, offset_size, &mut patterns);
+                for (sym, pat_node) in patterns.into_iter().rev() {
+                    push_binding(sym, &pat_node, lexical_depth);
                 }
             }
             IF_STMT => {
@@ -4819,6 +4811,92 @@ public class Scopes<T> {
 
         let flow_types = collect_in_scope_types(&db, fid, cursor(src, "/*flow*/"));
         assert!(flow_types.iter().any(|t| t.simple_name == "T" && t.origin == InScopeTypeOrigin::TypeParam));
+    }
+
+    #[test]
+    fn flow_scoped_pattern_completion_across_flat_and_chain() {
+        let src = "\
+class FlatAndPatterns {
+    void test(Object o1, Object o2, Object o3, Object o4) {
+        boolean b = o1 instanceof String s1
+            && (/*pos2*/o2 instanceof Integer i2)
+            && (/*pos3*/o3 instanceof Long l3)
+            && (/*pos4*/o4 instanceof Double d4)
+            && /*pos5*/s1.length() + /*pos5_i*/i2 + /*pos5_l*/l3 + /*pos5_d*/d4 > 0;
+        boolean unparen = o1 instanceof String us1
+            && /*upos2*/o2 instanceof Integer ui2
+            && /*upos3*/o3 instanceof Long ul3
+            && /*upos4*/o4 instanceof Double ud4
+            && /*upos5*/us1.length() + /*upos5_i*/ui2 + /*upos5_l*/ul3 + /*upos5_d*/ud4 > 0;
+        boolean trailing = o1 instanceof String ts1
+            && o2 instanceof Integer ti2
+            && o3 instanceof Long tl3
+            && o4 instanceof Double td4
+            && /*trailing*/;
+    }
+}
+";
+        let (db, fid) = db_with(src);
+        let names_at = |marker: &str| -> Vec<String> {
+            collect_lexical_locals(&db, fid, cursor(src, marker))
+                .into_iter()
+                .filter(|l| l.kind == LocalKind::PatternVar)
+                .map(|l| l.name.to_string())
+                .collect()
+        };
+
+        let at2 = names_at("/*pos2*/");
+        assert!(at2.contains(&"s1".to_string()), "got {at2:?}");
+
+        let at3 = names_at("/*pos3*/");
+        assert!(at3.contains(&"s1".to_string()) && at3.contains(&"i2".to_string()), "got {at3:?}");
+
+        let at4 = names_at("/*pos4*/");
+        assert!(
+            at4.contains(&"s1".to_string())
+                && at4.contains(&"i2".to_string())
+                && at4.contains(&"l3".to_string()),
+            "got {at4:?}"
+        );
+
+        for m in ["/*pos5*/", "/*pos5_i*/", "/*pos5_l*/", "/*pos5_d*/"] {
+            let at5 = names_at(m);
+            for expected in ["s1", "i2", "l3", "d4"] {
+                assert!(at5.contains(&expected.to_string()), "missing {expected} at {m}: {at5:?}");
+            }
+        }
+
+        let at_trailing = names_at("/*trailing*/");
+        for expected in ["ts1", "ti2", "tl3", "td4"] {
+            assert!(
+                at_trailing.contains(&expected.to_string()),
+                "missing {expected} at trailing: {at_trailing:?}"
+            );
+        }
+
+        let u2 = names_at("/*upos2*/");
+        assert!(u2.contains(&"us1".to_string()), "got {u2:?}");
+        for future in ["ui2", "ul3", "ud4"] {
+            assert!(
+                !u2.contains(&future.to_string()),
+                "later pattern {future} leaked into /*upos2*/: {u2:?}"
+            );
+        }
+        let u3 = names_at("/*upos3*/");
+        assert!(u3.contains(&"us1".to_string()) && u3.contains(&"ui2".to_string()), "got {u3:?}");
+        let u4 = names_at("/*upos4*/");
+        assert!(
+            u4.contains(&"us1".to_string())
+                && u4.contains(&"ui2".to_string())
+                && u4.contains(&"ul3".to_string()),
+            "got {u4:?}"
+        );
+        for m in ["/*upos5*/", "/*upos5_i*/", "/*upos5_l*/", "/*upos5_d*/"] {
+            let u5 = names_at(m);
+            for expected in ["us1", "ui2", "ul3", "ud4"] {
+                assert!(u5.contains(&expected.to_string()), "missing {expected} at {m}: {u5:?}");
+            }
+        }
     }
 
     #[test]

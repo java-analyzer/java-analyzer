@@ -1029,6 +1029,45 @@ class Scopes {
     }
 
     #[test]
+    fn resolve_flat_and_chain_pattern_variables() {
+        let text = "\
+class FlatAndPatterns {
+    void m(Object o1, Object o2, Object o3, Object o4) {
+        if (o1 instanceof String s1
+                && (/*p2*/s1 != null && o2 instanceof Integer i2)
+                && (/*p3*/s1 != null && /*p3_i*/i2 != null && o3 instanceof Long l3)
+                && (/*p4*/s1 != null && /*p4_i*/i2 != null && /*p4_l*/l3 != null && o4 instanceof Double d4)
+                && /*p5_s*/s1.length() + /*p5_i*/i2 + /*p5_l*/l3 + /*p5_d*/d4 > 0) {
+            int sum = /*then_s*/s1.length() + /*then_i*/i2 + /*then_l*/l3.intValue() + /*then_d*/d4.intValue();
+        }
+    }
+}
+";
+        let (db, file_id) = db_with(text);
+        let check_pat = |marker: &str, expected_name: &str| {
+            let sym = resolve_at_offset(&db, file_id, cursor(text, marker))
+                .unwrap_or_else(|| panic!("expected pattern var at {marker}"));
+            assert_eq!(sym.kind, ResolvedSymbolKind::PatternVar, "at {marker}");
+            assert_eq!(sym.name, expected_name, "at {marker}");
+        };
+
+        check_pat("/*p2*/", "s1");
+        check_pat("/*p3*/", "s1");
+        check_pat("/*p3_i*/", "i2");
+        check_pat("/*p4*/", "s1");
+        check_pat("/*p4_i*/", "i2");
+        check_pat("/*p4_l*/", "l3");
+        check_pat("/*p5_s*/", "s1");
+        check_pat("/*p5_i*/", "i2");
+        check_pat("/*p5_l*/", "l3");
+        check_pat("/*p5_d*/", "d4");
+        check_pat("/*then_s*/", "s1");
+        check_pat("/*then_i*/", "i2");
+        check_pat("/*then_l*/", "l3");
+        check_pat("/*then_d*/", "d4");
+    }
+
+    #[test]
     fn resolve_member_access_overload_arity_this_and_type_params() {
         let box_file = "\
 package com.data;

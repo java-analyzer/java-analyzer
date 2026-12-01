@@ -14,7 +14,7 @@ use smol_str::SmolStr;
 use syntax::{
     SyntaxNode, TextRange,
     ext::{collapsed_text, has_direct_token, is_type_node},
-    syntax_kind::SyntaxKind::*,
+    syntax_kind::SyntaxKind::{self, *},
 };
 
 use crate::{
@@ -497,20 +497,66 @@ impl<'a> InferCtx<'a> {
     }
 
     fn infer_binary_expr(&mut self, expr: &SyntaxNode) -> Ty {
-        let mut children = expr.children();
-        let Some(lhs) = children.next() else {
-            return Ty::Unknown;
-        };
-        let Some(rhs) = children.next() else {
-            return Ty::Unknown;
-        };
+        let mut acc: Option<Ty> = None;
+        let mut pending_op: Option<SyntaxKind> = None;
+        let mut saw_step = false;
+        let mut cached_string_ty: Option<Ty> = None;
 
-        let op_kind = expr
-            .children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .find(|t| {
-                matches!(
-                    t.kind(),
+        for elem in expr.children_with_tokens() {
+            if let Some(child) = elem.as_node() {
+                let rty = self.infer_expr(child, None);
+                match (acc.take(), pending_op.take()) {
+                    (None, _) => acc = Some(rty),
+                    (Some(lty), Some(op)) => {
+                        saw_step = true;
+                        acc = Some(match op {
+                            EQ2 | NEQ | L_ANGLE | R_ANGLE | LTEQ | GTEQ | AMP2 | PIPE2 => {
+                                Ty::Primitive(PrimitiveType::Boolean)
+                            }
+                            SHL | SHR | USHR => unary_numeric_promotion(&lty)
+                                .map(Ty::Primitive)
+                                .unwrap_or(lty),
+                            PLUS => {
+                                if is_string_ty(&lty) || is_string_ty(&rty) {
+                                    cached_string_ty
+                                        .get_or_insert_with(|| {
+                                            let s = Ty::string();
+                                            if matches!(
+                                                self.effective_scope_at(expr),
+                                                NullnessScope::NonNullByDefault(_)
+                                            ) {
+                                                s.with_nullability(Nullability::NonNull)
+                                            } else {
+                                                s
+                                            }
+                                        })
+                                        .clone()
+                                } else {
+                                    binary_numeric_promotion(&lty, &rty)
+                                        .map(Ty::Primitive)
+                                        .unwrap_or(Ty::Unknown)
+                                }
+                            }
+                            MINUS | STAR | SLASH | PERCENT => binary_numeric_promotion(&lty, &rty)
+                                .map(Ty::Primitive)
+                                .unwrap_or(Ty::Unknown),
+                            AMP | PIPE | CARET => {
+                                if is_boolean_ty(&lty) && is_boolean_ty(&rty) {
+                                    Ty::Primitive(PrimitiveType::Boolean)
+                                } else {
+                                    binary_numeric_promotion(&lty, &rty)
+                                        .map(Ty::Primitive)
+                                        .unwrap_or(Ty::Unknown)
+                                }
+                            }
+                            _ => Ty::Unknown,
+                        });
+                    }
+                    (Some(lty), None) => acc = Some(lty),
+                }
+            } else if let Some(tok) = elem.into_token()
+                && matches!(
+                    tok.kind(),
                     EQ2 | NEQ
                         | L_ANGLE
                         | R_ANGLE
@@ -530,54 +576,15 @@ impl<'a> InferCtx<'a> {
                         | PIPE
                         | CARET
                 )
-            })
-            .map(|t| t.kind());
-
-        match op_kind {
-            Some(EQ2 | NEQ | L_ANGLE | R_ANGLE | LTEQ | GTEQ | AMP2 | PIPE2) => {
-                Ty::Primitive(PrimitiveType::Boolean)
+            {
+                pending_op = Some(tok.kind());
             }
-            Some(SHL | SHR | USHR) => {
-                let lty = self.infer_expr(&lhs, None);
-                unary_numeric_promotion(&lty)
-                    .map(Ty::Primitive)
-                    .unwrap_or(lty)
-            }
-            Some(PLUS) => {
-                let lty = self.infer_expr(&lhs, None);
-                let rty = self.infer_expr(&rhs, None);
-                if is_string_ty(&lty) || is_string_ty(&rty) {
-                    let s = Ty::string();
-                    return if matches!(self.effective_scope_at(expr), NullnessScope::NonNullByDefault(_)) {
-                        s.with_nullability(Nullability::NonNull)
-                    } else {
-                        s
-                    };
-                }
-                binary_numeric_promotion(&lty, &rty)
-                    .map(Ty::Primitive)
-                    .unwrap_or(Ty::Unknown)
-            }
-            Some(MINUS | STAR | SLASH | PERCENT) => {
-                let lty = self.infer_expr(&lhs, None);
-                let rty = self.infer_expr(&rhs, None);
-                binary_numeric_promotion(&lty, &rty)
-                    .map(Ty::Primitive)
-                    .unwrap_or(Ty::Unknown)
-            }
-            Some(AMP | PIPE | CARET) => {
-                let lty = self.infer_expr(&lhs, None);
-                let rty = self.infer_expr(&rhs, None);
-                if is_boolean_ty(&lty) && is_boolean_ty(&rty) {
-                    Ty::Primitive(PrimitiveType::Boolean)
-                } else {
-                    binary_numeric_promotion(&lty, &rty)
-                        .map(Ty::Primitive)
-                        .unwrap_or(Ty::Unknown)
-                }
-            }
-            _ => Ty::Unknown,
         }
+
+        if !saw_step {
+            return Ty::Unknown;
+        }
+        acc.unwrap_or(Ty::Unknown)
     }
 
     fn infer_ternary_expr(&mut self, expr: &SyntaxNode, expected: Option<&Ty>) -> Ty {

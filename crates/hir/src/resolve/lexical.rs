@@ -1,5 +1,5 @@
 use syntax::{
-    SyntaxNode, TextRange,
+    SyntaxNode, TextRange, TextSize,
     ext::{collapsed_text, has_direct_token, has_modifier, is_type_node},
     syntax_kind::SyntaxKind::*,
 };
@@ -131,17 +131,10 @@ pub(super) fn find_local_binding(
                 }
             }
             BINARY_EXPR => {
-                if let Some(amp2) = ancestor
-                    .children_with_tokens()
-                    .find(|e| e.as_token().is_some_and(|t| t.kind() == AMP2))
-                    && ref_range.start() >= amp2.text_range().end()
-                    && let Some(lhs) = ancestor.children().next()
-                {
-                    let mut patterns = Vec::new();
-                    collect_positive_patterns(file_id, &lhs, &mut patterns);
-                    if let Some(found) = patterns.into_iter().rev().find(|(p, _)| p.name == name) {
-                        return Some(found);
-                    }
+                let mut patterns = Vec::new();
+                collect_preceding_and_patterns(file_id, &ancestor, ref_range.start(), &mut patterns);
+                if let Some(found) = patterns.into_iter().rev().find(|(p, _)| p.name == name) {
+                    return Some(found);
                 }
             }
             IF_STMT => {
@@ -260,6 +253,31 @@ fn find_declarator_before(
     None
 }
 
+/// Collects positive pattern bindings from `&&`-separated operands of `bin_node` that precede
+/// an `AMP2` (`&&`) token ending at or before `offset`.
+pub(crate) fn collect_preceding_and_patterns(
+    file_id: FileId,
+    bin_node: &SyntaxNode,
+    offset: TextSize,
+    out: &mut Vec<(LocalSymbol, SyntaxNode)>,
+) {
+    let last_amp2_start = bin_node
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == AMP2 && t.text_range().end() <= offset)
+        .last()
+        .map(|t| t.text_range().start());
+    let Some(limit) = last_amp2_start else {
+        return;
+    };
+    for operand in bin_node
+        .children()
+        .take_while(|c| c.text_range().end() <= limit)
+    {
+        collect_positive_patterns(file_id, &operand, out);
+    }
+}
+
 pub(crate) fn collect_positive_patterns(
     file_id: FileId,
     node: &SyntaxNode,
@@ -272,12 +290,8 @@ pub(crate) fn collect_positive_patterns(
             }
         }
         BINARY_EXPR if has_direct_token(node, AMP2) => {
-            let mut children = node.children();
-            if let Some(lhs) = children.next() {
-                collect_positive_patterns(file_id, &lhs, out);
-            }
-            if let Some(rhs) = children.next() {
-                collect_positive_patterns(file_id, &rhs, out);
+            for child in node.children() {
+                collect_positive_patterns(file_id, &child, out);
             }
         }
         INSTANCEOF_EXPR => {

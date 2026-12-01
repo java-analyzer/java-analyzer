@@ -17,19 +17,17 @@
               (NAME_REF_EXPR (NAME_REF (IDENT "x")))
               (EQ "=")
               (BINARY_EXPR
+                (NAME_REF_EXPR (NAME_REF (IDENT "a")))
+                (PLUS "+")
                 (BINARY_EXPR
-                  (NAME_REF_EXPR (NAME_REF (IDENT "a")))
-                  (PLUS "+")
-                  (BINARY_EXPR
-                    (NAME_REF_EXPR (NAME_REF (IDENT "b")))
-                    (STAR "*")
-                    (NAME_REF_EXPR (NAME_REF (IDENT "c")))))
+                  (NAME_REF_EXPR (NAME_REF (IDENT "b")))
+                  (STAR "*")
+                  (NAME_REF_EXPR (NAME_REF (IDENT "c"))))
                 (MINUS "-")
                 (BINARY_EXPR
-                  (BINARY_EXPR
-                    (NAME_REF_EXPR (NAME_REF (IDENT "d")))
-                    (SLASH "/")
-                    (NAME_REF_EXPR (NAME_REF (IDENT "e"))))
+                  (NAME_REF_EXPR (NAME_REF (IDENT "d")))
+                  (SLASH "/")
+                  (NAME_REF_EXPR (NAME_REF (IDENT "e")))
                   (PERCENT "%")
                   (NAME_REF_EXPR (NAME_REF (IDENT "f"))))))
             (SEMICOLON ";"))
@@ -59,10 +57,9 @@
               (NAME_REF_EXPR (NAME_REF (IDENT "x")))
               (EQ "=")
               (BINARY_EXPR
-                (BINARY_EXPR
-                  (NAME_REF_EXPR (NAME_REF (IDENT "a")))
-                  (EQ2 "==")
-                  (NAME_REF_EXPR (NAME_REF (IDENT "b"))))
+                (NAME_REF_EXPR (NAME_REF (IDENT "a")))
+                (EQ2 "==")
+                (NAME_REF_EXPR (NAME_REF (IDENT "b")))
                 (NEQ "!=")
                 (NAME_REF_EXPR (NAME_REF (IDENT "c")))))
             (SEMICOLON ";"))
@@ -72,21 +69,19 @@
               (EQ "=")
               (BINARY_EXPR
                 (BINARY_EXPR
-                  (BINARY_EXPR
-                    (BINARY_EXPR
-                      (NAME_REF_EXPR (NAME_REF (IDENT "a")))
-                      (L_ANGLE "<")
-                      (NAME_REF_EXPR (NAME_REF (IDENT "b"))))
-                    (PIPE "|")
-                    (BINARY_EXPR
-                      (NAME_REF_EXPR (NAME_REF (IDENT "c")))
-                      (R_ANGLE ">")
-                      (NAME_REF_EXPR (NAME_REF (IDENT "d")))))
-                  (PIPE "|")
-                  (BINARY_EXPR
-                    (NAME_REF_EXPR (NAME_REF (IDENT "e")))
-                    (LTEQ "<=")
-                    (NAME_REF_EXPR (NAME_REF (IDENT "f")))))
+                  (NAME_REF_EXPR (NAME_REF (IDENT "a")))
+                  (L_ANGLE "<")
+                  (NAME_REF_EXPR (NAME_REF (IDENT "b"))))
+                (PIPE "|")
+                (BINARY_EXPR
+                  (NAME_REF_EXPR (NAME_REF (IDENT "c")))
+                  (R_ANGLE ">")
+                  (NAME_REF_EXPR (NAME_REF (IDENT "d"))))
+                (PIPE "|")
+                (BINARY_EXPR
+                  (NAME_REF_EXPR (NAME_REF (IDENT "e")))
+                  (LTEQ "<=")
+                  (NAME_REF_EXPR (NAME_REF (IDENT "f"))))
                 (PIPE "|")
                 (BINARY_EXPR
                   (NAME_REF_EXPR (NAME_REF (IDENT "g")))
@@ -98,13 +93,11 @@
               (NAME_REF_EXPR (NAME_REF (IDENT "x")))
               (EQ "=")
               (BINARY_EXPR
-                (BINARY_EXPR
-                  (BINARY_EXPR
-                    (NAME_REF_EXPR (NAME_REF (IDENT "a")))
-                    (SHL "<<")
-                    (LITERAL (INT_NUMBER "2")))
-                  (SHR ">>")
-                  (LITERAL (INT_NUMBER "3")))
+                (NAME_REF_EXPR (NAME_REF (IDENT "a")))
+                (SHL "<<")
+                (LITERAL (INT_NUMBER "2"))
+                (SHR ">>")
+                (LITERAL (INT_NUMBER "3"))
                 (USHR ">>>")
                 (LITERAL (INT_NUMBER "4"))))
             (SEMICOLON ";"))
@@ -113,14 +106,13 @@
               (NAME_REF_EXPR (NAME_REF (IDENT "x")))
               (EQ "=")
               (BINARY_EXPR
-                (BINARY_EXPR
-                  (UNARY_EXPR
-                    (MINUS "-")
-                    (NAME_REF_EXPR (NAME_REF (IDENT "a"))))
+                (UNARY_EXPR
+                  (MINUS "-")
+                  (NAME_REF_EXPR (NAME_REF (IDENT "a"))))
+                (PLUS "+")
+                (UNARY_EXPR
                   (PLUS "+")
-                  (UNARY_EXPR
-                    (PLUS "+")
-                    (NAME_REF_EXPR (NAME_REF (IDENT "b")))))
+                  (NAME_REF_EXPR (NAME_REF (IDENT "b"))))
                 (MINUS "-")
                 (UNARY_EXPR
                   (MINUS "-")

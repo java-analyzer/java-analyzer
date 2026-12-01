@@ -93,9 +93,50 @@ fn realistic_nesting_is_accepted_and_absurd_nesting_is_reported() {
     assert_eq!(messages(&parens(100)), Vec::<String>::new());
     assert!(messages(&parens(100_000)).contains(&"nesting is too deep".to_string()));
 
-    let chain = |n: usize| format!("class A {{ int x = 1{}; }}", " + 1".repeat(n));
-    assert_eq!(messages(&chain(1000)), Vec::<String>::new());
-    assert!(messages(&chain(5000)).contains(&"expression is too long".to_string()));
+    // `instanceof` chains remain bounded by `MAX_CHAIN` (1024).
+    let instanceof_chain =
+        |n: usize| format!("class A {{ boolean x = a{}; }}", " instanceof B".repeat(n));
+    assert_eq!(messages(&instanceof_chain(1000)), Vec::<String>::new());
+    assert!(messages(&instanceof_chain(5000)).contains(&"expression is too long".to_string()));
+
+    // Same-precedence binary chains flatten into a single `BINARY_EXPR` (`O(1)` depth) with zero errors.
+    let expr_subtree_depth = |root: &syntax::SyntaxNode| -> usize {
+        let mut stack = vec![(root.clone(), 1usize)];
+        let mut max = 0usize;
+        while let Some((node, depth)) = stack.pop() {
+            max = max.max(depth);
+            for child in node.children() {
+                stack.push((child, depth + 1));
+            }
+        }
+        max
+    };
+    let check_flat_binary_chain = |src: &str| {
+        check(src);
+        let parse = syntax::parse(src);
+        assert!(
+            parse.errors().is_empty(),
+            "unexpected errors: {:?}",
+            parse.errors()
+        );
+        let bin_root = parse
+            .syntax_node()
+            .descendants()
+            .find(|n| n.kind() == syntax::syntax_kind::SyntaxKind::BINARY_EXPR)
+            .expect("expected BINARY_EXPR root");
+        let depth = expr_subtree_depth(&bin_root);
+        assert!(depth <= 4, "expected flat depth <= 4, got {depth}");
+    };
+    check_flat_binary_chain(&format!("class A {{ int x = 1{}; }}", " + 1".repeat(20_000)));
+    check_flat_binary_chain(&format!("class A {{ int x = 1{}; }}", " - 1".repeat(20_000)));
+    check_flat_binary_chain(&format!(
+        "class A {{ boolean x = a{}; }}",
+        " && a".repeat(20_000)
+    ));
+    check_flat_binary_chain(&format!(
+        "class A {{ String x = {}\"y\"; }}",
+        "\"x\" + ".repeat(10_000)
+    ));
 
     let else_if = |n: usize| {
         format!(
@@ -137,12 +178,14 @@ fn pathologically_deep_input_does_not_overflow_the_stack() {
         ),
         // Long left-associative chains.
         in_method("x = ", &format!("{}1;", "a + ".repeat(N))),
+        in_method("x = 1", &format!("{};", " - 1".repeat(N))),
         in_method("x = ", &format!("a{};", ".b".repeat(N))),
         in_method("x = ", &format!("a{};", "()".repeat(N))),
         in_method("x = ", &format!("a{};", "[0]".repeat(N))),
         in_method("x = ", &format!("a{};", "++".repeat(N))),
         in_method("x = ", &format!("a{};", ".b()".repeat(N))),
         in_method("x = ", &format!("a{};", " instanceof B".repeat(N))),
+        in_method("x = ", &format!("a{};", " || *".repeat(N))),
         // Statement and declaration nesting.
         in_method(&"{".repeat(N), ""),
         in_method(&"if (a) ".repeat(N), ";"),

@@ -19,9 +19,12 @@ use crate::{
     syntax_kind::SyntaxKind::{self, *},
 };
 
-/// Longest left-associative chain (`a + b + ...`, `a.b.c...`, `f()()...`) of one expression. Each
-/// link nests the tree one level deeper, and a tree that is too deep overflows the stack when it
-/// is dropped.
+/// Longest `instanceof` chain (`a instanceof B instanceof C ...`), pathological error-recovery
+/// wrap sequence, or postfix chain (`a.b.c...`, `f()()...`) of one expression. Each link nests
+/// the tree one level deeper, and a tree that is too deep overflows the stack when it is dropped.
+/// Contiguous runs of same-precedence binary operators (`+`/`-`, `*`/`/`/`%`, shifts, relational,
+/// equality, `&`, `^`, `|`, `&&`, `||`) are flattened into a single `BINARY_EXPR`
+/// (`e0 op1 e1 op2 e2 ...`) of depth 1 and are not subject to this limit.
 const MAX_CHAIN: usize = 1024;
 
 /// Lowest precedence of a binary operator (`||`).
@@ -192,26 +195,39 @@ fn ternary(p: &mut Parser<'_, '_>) -> Option<CompletedMarker> {
     Some(m.complete(p, TERNARY_EXPR))
 }
 
+/// Parses a binary expression at precedence `>= min_prec`, flattening contiguous runs of
+/// same-precedence binary operators (`e0 op1 e1 op2 e2 ...`) into a single `BINARY_EXPR` node.
+///
+/// Flattening same-precedence chains keeps CST depth `O(1)` per precedence tier (`<= 10` across
+/// the entire precedence table) without re-associating operators whose Java semantics are strictly
+/// left-associative (`+` string/numeric coercion, IEEE 754 floating-point, mixed-width numeric
+/// promotion, and unboxing `NullPointerException` ordering). `INSTANCEOF_EXPR` remains binary and
+/// outer wraps remain bounded by `MAX_CHAIN`.
 fn binary(p: &mut Parser<'_, '_>, min_prec: u8) -> Option<CompletedMarker> {
     let mut lhs = unary(p)?;
-    let mut links = 0;
+    let mut wraps = 0usize;
     while let Some(op) = binary_op(p) {
         if op.prec < min_prec {
             break;
         }
-        if links >= MAX_CHAIN {
+        if wraps >= MAX_CHAIN {
             too_long(p);
             break;
         }
-        links += 1;
+        wraps += 1;
         let m = lhs.precede(p);
         if op.kind == INSTANCEOF_KW {
             p.bump(INSTANCEOF_KW);
             instanceof_rhs(p);
             lhs = m.complete(p, INSTANCEOF_EXPR);
         } else {
-            bump_op(p, op.kind, op.n_raw);
-            binary(p, op.prec + 1);
+            while let Some(cur) = binary_op(p) {
+                if cur.prec != op.prec || cur.kind == INSTANCEOF_KW {
+                    break;
+                }
+                bump_op(p, cur.kind, cur.n_raw);
+                binary(p, cur.prec + 1);
+            }
             lhs = m.complete(p, BINARY_EXPR);
         }
     }

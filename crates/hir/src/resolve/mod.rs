@@ -33,9 +33,10 @@ use crate::{
 };
 
 pub(crate) use lexical::{
-    collect_positive_patterns, collect_record_pattern, collect_type_pattern,
-    enclosing_type_targets, find_local_decl_node, lookup_workspace_or_binary_type,
-    resolve_type_segments, resolve_via_static_imports_pub, rev_children,
+    collect_positive_patterns, collect_preceding_and_patterns, collect_record_pattern,
+    collect_type_pattern, enclosing_type_targets, find_local_decl_node,
+    lookup_workspace_or_binary_type, resolve_type_segments, resolve_via_static_imports_pub,
+    rev_children,
 };
 pub(crate) use member::TypeRefTarget;
 pub(crate) use overload::{

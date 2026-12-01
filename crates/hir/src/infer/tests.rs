@@ -1076,3 +1076,226 @@ class UnmarkedCaller {
         })
     );
 }
+
+#[test]
+fn long_string_concat_chain_infers_string() {
+    let str_chain = format!("\"s\"{}", " + \"a\"".repeat(5_000));
+    let mixed_chain = format!("\"s\"{}", " + 1".repeat(5_000));
+    let src = format!(
+        "\
+package com.example;
+class LongConcat {{
+    void run() {{
+        var /*v_str*/s = {str_chain};
+        var /*v_mixed*/m = {mixed_chain};
+    }}
+}}
+"
+    );
+    let mut db = db_with_files(&[(1, &src)]);
+    db.set_classpath_index(Arc::new(rich_jdk_classpath()));
+    let fid = FileId(1);
+    let root = db.syntax_tree(fid);
+    for marker in ["/*v_str*/", "/*v_mixed*/"] {
+        let decl = root
+            .token_at_offset(TextSize::from(cursor(&src, marker)))
+            .right_biased()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let init_expr = decl.children().last().unwrap();
+        assert_eq!(
+            infer_expr_ty(&db, fid, &init_expr, None),
+            Ty::string(),
+            "failed at {marker}"
+        );
+    }
+}
+
+fn initializer_expr_at(root: &SyntaxNode, src: &str, marker: &str) -> SyntaxNode {
+    let decl = root
+        .token_at_offset(TextSize::from(cursor(src, marker)))
+        .right_biased()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    decl.children().last().unwrap()
+}
+
+#[test]
+fn string_concat_chains_never_form_non_string_right_subexpressions() {
+    let long_obj_chain = format!("\"x=\" + obj{}", " + obj".repeat(2_000));
+    let long_int_chain = format!("\"s\"{}", " + 1".repeat(2_000));
+    let src = format!(
+        "\
+package com.example;
+class StringConcatAssociativity {{
+    void run(Object obj, boolean flag) {{
+        var /*short_obj*/a = \"x=\" + obj + flag + obj;
+        var /*short_int*/b = \"s\" + 1 + 2 + 3;
+        var /*long_obj*/c = {long_obj_chain};
+        var /*long_int*/d = {long_int_chain};
+    }}
+}}
+"
+    );
+    let mut db = db_with_files(&[(1, &src)]);
+    db.set_classpath_index(Arc::new(rich_jdk_classpath()));
+    let fid = FileId(1);
+    let root = db.syntax_tree(fid);
+
+    // JLS §15.18: once the left-hand side of `+` is `String`, every subsequent `+` in the chain is
+    // string concatenation (`String`), never `boolean + Object` (`Unknown`) or `int + int` (`int`).
+    for marker in ["/*short_obj*/", "/*short_int*/", "/*long_obj*/", "/*long_int*/"] {
+        let init_expr = initializer_expr_at(&root, &src, marker);
+        let bin_nodes: Vec<_> = init_expr
+            .descendants()
+            .filter(|n| n.kind() == BINARY_EXPR)
+            .collect();
+        assert!(!bin_nodes.is_empty(), "expected BINARY_EXPR at {marker}");
+        for node in bin_nodes {
+            let actual = infer_expr_ty(&db, fid, &node, None);
+            assert_eq!(
+                actual,
+                Ty::string(),
+                "subexpression `{}` at {marker} inferred {actual:?} instead of String",
+                node.text()
+            );
+        }
+    }
+}
+
+#[test]
+fn numeric_prefix_before_string_concat_stays_numeric_until_string_operand() {
+    let src = "\
+package com.example;
+class NumericThenString {
+    void run() {
+        var /*num_then_str*/x = 1 + 2 + 3 + \"s\";
+        var /*ok_sub_then_str*/ok = 1 + 2 - 3 + \"s\";
+        var /*bad_str_then_sub*/bad = \"s\" + 1 + 2 - 3;
+    }
+}
+";
+    let mut db = db_with_files(&[(1, src)]);
+    db.set_classpath_index(Arc::new(rich_jdk_classpath()));
+    let fid = FileId(1);
+    let root = db.syntax_tree(fid);
+
+    // JLS §15.18: `(((1 + 2) + 3) + "s")` evaluates `1 + 2` (`int`) and `(1 + 2) + 3` (`int`)
+    // as integer addition before concatenating `"s"`; `3 + "s"` is NOT a subexpression.
+    let init_expr = initializer_expr_at(&root, src, "/*num_then_str*/");
+    assert_eq!(infer_expr_ty(&db, fid, &init_expr, None), Ty::string());
+
+    for node in init_expr
+        .descendants()
+        .filter(|n| n.kind() == BINARY_EXPR && n != &init_expr)
+    {
+        let actual = infer_expr_ty(&db, fid, &node, None);
+        assert_eq!(
+            actual,
+            Ty::Primitive(PrimitiveType::Int),
+            "prefix subexpression `{}` inferred {actual:?} instead of int",
+            node.text()
+        );
+    }
+
+    // Same-precedence `+`/`-` chains are flattened into a single `BINARY_EXPR` and must fold
+    // strictly left-to-right: `((1 + 2) - 3) + "s"` is `int + String -> String`, while
+    // `(("s" + 1) + 2) - 3` is `String - int -> Unknown`.
+    let ok_expr = initializer_expr_at(&root, src, "/*ok_sub_then_str*/");
+    assert_eq!(infer_expr_ty(&db, fid, &ok_expr, None), Ty::string());
+    let bad_expr = initializer_expr_at(&root, src, "/*bad_str_then_sub*/");
+    assert_eq!(infer_expr_ty(&db, fid, &bad_expr, None), Ty::Unknown);
+}
+
+#[test]
+fn mixed_width_numeric_and_bitwise_chains_promote_left_to_right() {
+    let src = "\
+package com.example;
+class MixedWidthAssociativity {
+    void run() {
+        var /*add_long*/a = 1 + 2 + 3 + 4L;
+        var /*mul_double*/b = 1 * 2 * 3 * 4.0;
+        var /*bit_and*/c = 1 & 2 & 3 & 4L;
+        var /*bit_or*/d = 1 | 2 | 3 | 4L;
+        var /*bit_xor*/e = 1 ^ 2 ^ 3 ^ 4L;
+    }
+}
+";
+    let mut db = db_with_files(&[(1, src)]);
+    db.set_classpath_index(Arc::new(rich_jdk_classpath()));
+    let fid = FileId(1);
+    let root = db.syntax_tree(fid);
+
+    let cases = [
+        ("/*add_long*/", Ty::Primitive(PrimitiveType::Long)),
+        ("/*mul_double*/", Ty::Primitive(PrimitiveType::Double)),
+        ("/*bit_and*/", Ty::Primitive(PrimitiveType::Long)),
+        ("/*bit_or*/", Ty::Primitive(PrimitiveType::Long)),
+        ("/*bit_xor*/", Ty::Primitive(PrimitiveType::Long)),
+    ];
+
+    // JLS §5.6.2 / §15.17 / §15.18 / §15.22: binary numeric promotion happens at each left-to-right
+    // step, so every proper subexpression before the final widening literal stays `int` (never
+    // `3 + 4L : long` or `3 * 4.0 : double`).
+    for (marker, widened_ty) in cases {
+        let init_expr = initializer_expr_at(&root, src, marker);
+        assert_eq!(
+            infer_expr_ty(&db, fid, &init_expr, None),
+            widened_ty,
+            "outer chain type mismatch at {marker}"
+        );
+        for node in init_expr
+            .descendants()
+            .filter(|n| n.kind() == BINARY_EXPR && n != &init_expr)
+        {
+            let actual = infer_expr_ty(&db, fid, &node, None);
+            assert_eq!(
+                actual,
+                Ty::Primitive(PrimitiveType::Int),
+                "subexpression `{}` at {marker} inferred {actual:?} instead of int",
+                node.text()
+            );
+        }
+    }
+}
+
+#[test]
+fn unparenthesized_binary_chains_do_not_form_right_hand_subexpression_spans() {
+    let src = "\
+package com.example;
+class LeftAssociativeSpans {
+    boolean run(int a, int b, int c, int d, boolean p, boolean q, boolean r, boolean s) {
+        int /*sum*/sum = a + b + c + d;
+        int /*prod*/prod = a * b * c * d;
+        int /*bits*/bits = a & b & c & d;
+        boolean /*conj*/conj = p && q && r && s;
+        boolean /*disj*/disj = p || q || r || s;
+        return sum + prod + bits > 0 && conj || disj;
+    }
+}
+";
+    let (db, fid) = db_with(src);
+    let root = db.syntax_tree(fid);
+
+    // Every `BINARY_EXPR` inside an unparenthesized single-precedence chain must start at the
+    // leftmost operand of the chain (never forming bogus right-hand constituents like `c + d` or `r && s`).
+    for marker in ["/*sum*/", "/*prod*/", "/*bits*/", "/*conj*/", "/*disj*/"] {
+        let init_expr = initializer_expr_at(&root, src, marker);
+        let chain_start = init_expr.text_range().start();
+        for node in init_expr.descendants().filter(|n| n.kind() == BINARY_EXPR) {
+            assert_eq!(
+                node.text_range().start(),
+                chain_start,
+                "non-left-prefix BINARY_EXPR `{}` inside `{}` at {marker}",
+                node.text(),
+                init_expr.text()
+            );
+        }
+    }
+}

@@ -392,9 +392,12 @@ half-typed call does not swallow the next declaration.
 Robustness limits (the parser must neither overflow the stack nor build trees that overflow it
 when dropped): nesting of expressions, statements, class bodies and type arguments is limited to
 256 levels (`nesting is too deep` is reported once and the offending tokens become `ERROR`
-nodes or errors), and a single left-associative chain (`a + b + ...`, `a.b.c...`, `f()()...`)
-is limited to 1024 links (`expression is too long`). Token lookahead scans stop after 512
-tokens.
+nodes or errors), and a nested `instanceof` chain (`a instanceof B ...`), pathological
+error-recovery wrap sequence, or postfix chain (`a.b.c...`, `f()()...`) is limited to 1024 links
+(`expression is too long`). Contiguous runs of same-precedence binary operators (`a + b - c + ...`,
+`p && q && ...`) are flattened into a single `BINARY_EXPR` node (`e0 op1 e1 op2 e2 ...`, `O(1)`
+depth per precedence tier, evaluated left-to-right by semantic passes) and are not subject to the
+1024-link limit. Token lookahead scans stop after 512 tokens.
 
 ### M4: Modern Java
 
