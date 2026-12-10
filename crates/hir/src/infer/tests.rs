@@ -1299,3 +1299,85 @@ class LeftAssociativeSpans {
         }
     }
 }
+
+#[test]
+fn explicit_receiver_parameters_do_not_count_as_formal_call_parameters() {
+    let src = "\
+package com.example;
+@interface A {}
+class ReceiverDemo {
+    void plain(ReceiverDemo this) {}
+    void plain(ReceiverDemo this, int x) {}
+
+    String @A [] annotated(@A ReceiverDemo this, String param, String... vararg) {
+        return null;
+    }
+
+    class Inner {
+        Inner(@A ReceiverDemo ReceiverDemo.this, int x) {}
+        Inner(@A ReceiverDemo ReceiverDemo.this, String s, int y) {}
+    }
+
+    void test(ReceiverDemo demo) {
+        demo./*plain_0*/plain();
+        demo./*plain_1*/plain(1);
+        var /*ann_res*/res = demo./*annotated*/annotated(\"hello\", \"a\", \"b\");
+        var /*inner_res*/inner = demo.new /*inner_ctor*/Inner(42);
+    }
+}
+";
+    let mut db = db_with_files(&[(1, src)]);
+    db.set_classpath_index(Arc::new(rich_jdk_classpath()));
+    let fid = FileId(1);
+    let root = db.syntax_tree(fid);
+
+    let plain_0 = resolve_at_offset(&db, fid, cursor(src, "/*plain_0*/")).unwrap();
+    assert_eq!(
+        plain_0.detail,
+        Some(SymbolDetail::Method {
+            return_type: Some("void".to_string()),
+            params: "()".to_string(),
+        })
+    );
+
+    let plain_1 = resolve_at_offset(&db, fid, cursor(src, "/*plain_1*/")).unwrap();
+    assert_eq!(
+        plain_1.detail,
+        Some(SymbolDetail::Method {
+            return_type: Some("void".to_string()),
+            params: "(int x)".to_string(),
+        })
+    );
+
+    let annotated = resolve_at_offset(&db, fid, cursor(src, "/*annotated*/")).unwrap();
+    assert_eq!(
+        annotated.detail,
+        Some(SymbolDetail::Method {
+            return_type: Some("String @A []".to_string()),
+            params: "(String param, String... vararg)".to_string(),
+        })
+    );
+
+    let ann_ty = infer_expr_ty(&db, fid, &initializer_expr_at(&root, src, "/*ann_res*/"), None);
+    assert_eq!(ann_ty, Ty::array(Ty::string()));
+
+    let inner_ty = infer_expr_ty(&db, fid, &initializer_expr_at(&root, src, "/*inner_res*/"), None);
+    assert_eq!(
+        inner_ty,
+        Ty::class("com.example.ReceiverDemo.Inner", Vec::new())
+    );
+
+    let inner_sym = resolve_at_offset(&db, fid, cursor(src, "/*inner_ctor*/")).unwrap();
+    assert_eq!(inner_sym.kind, ResolvedSymbolKind::Class);
+
+    let tree = db.file_item_tree(fid);
+    let (_, inner_item) = tree
+        .find_type_by_fqn("com.example.ReceiverDemo.Inner")
+        .unwrap();
+    let ctor_arities: Vec<usize> = inner_item
+        .members
+        .iter()
+        .map(|mid| tree.members[*mid].params.len())
+        .collect();
+    assert_eq!(ctor_arities, vec![1, 2]);
+}

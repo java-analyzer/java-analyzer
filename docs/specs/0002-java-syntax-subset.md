@@ -261,9 +261,9 @@ Statements contain expressions, which arrive in M3, so M2 is delivered in two st
 
 Nodes: `FIELD_DECL` (with one `VARIABLE_DECLARATOR` per declared name), `METHOD_DECL`,
 `CONSTRUCTOR_DECL` (including compact record constructors), `INITIALIZER`, `PARAM_LIST`,
-`PARAM`, `THROWS_CLAUSE`, `DEFAULT_VALUE` (annotation method defaults), `ENUM_BODY`,
-`ENUM_CONSTANT`, `RECORD_COMPONENT` (children of the existing `RECORD_COMPONENT_LIST`).
-`void` is a `PRIMITIVE_TYPE`.
+`PARAM`, `RECEIVER_PARAM`, `THROWS_CLAUSE`, `DEFAULT_VALUE` (annotation method defaults),
+`ENUM_BODY`, `ENUM_CONSTANT`, `RECORD_COMPONENT` (children of the existing
+`RECORD_COMPONENT_LIST`). `void` is a `PRIMITIVE_TYPE`.
 
 Grammar (informal):
 
@@ -276,6 +276,7 @@ Field           = Type Declarator (',' Declarator)* ';'
 Declarator      = Name ('[' ']')* ('=' Initializer)?
 Body            = Block | ';'
 Param           = Modifiers? Type '...'? Name ('[' ']')*
+                | Modifiers? Type (NameRef '.')* 'this'                  (RECEIVER_PARAM)
 EnumBody        = '{' (EnumConstant (',' EnumConstant)* ','?)? (';' Member*)? '}'
 EnumConstant    = Annotation* Name ArgList? ClassBody?
 ```

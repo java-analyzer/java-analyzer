@@ -183,6 +183,7 @@ pub enum SyntaxKind {
     INITIALIZER,
     PARAM_LIST,
     PARAM,
+    RECEIVER_PARAM,
     THROWS_CLAUSE,
     DEFAULT_VALUE,
 

@@ -761,7 +761,7 @@ fn param_list(p: &mut Parser<'_, '_>, list_kind: SyntaxKind, item_kind: SyntaxKi
             // `f(a, , b)`: the parameter between the commas is missing.
             p.error_missing("expected a parameter");
         } else if at_param_start(p) {
-            param_inner(p, item_kind, false);
+            param_inner(p, item_kind, false, list_kind == PARAM_LIST);
         } else {
             let e = p.start();
             p.error_unexpected("expected a parameter");
@@ -788,13 +788,27 @@ pub(super) fn at_param_start(p: &Parser<'_, '_>) -> bool {
 }
 
 pub(super) fn lambda_param(p: &mut Parser<'_, '_>) {
-    param_inner(p, PARAM, true);
+    param_inner(p, PARAM, true, false);
 }
 
-fn param_inner(p: &mut Parser<'_, '_>, kind: SyntaxKind, allow_unnamed: bool) {
+fn param_inner(
+    p: &mut Parser<'_, '_>,
+    kind: SyntaxKind,
+    allow_unnamed: bool,
+    allow_receiver: bool,
+) {
     let m = p.start();
     modifiers(p);
     if type_(p) {
+        if allow_receiver && at_receiver_this(p) {
+            while p.at(IDENT) && p.nth_at(1, DOT) {
+                name_ref(p);
+                p.bump(DOT);
+            }
+            p.bump(THIS_KW);
+            m.complete(p, RECEIVER_PARAM);
+            return;
+        }
         if p.at(DOT3) || matches!(skip_annotations(p, 0), Some(n) if p.nth_at(n, DOT3)) {
             annotations(p);
             p.bump(DOT3);
@@ -807,6 +821,15 @@ fn param_inner(p: &mut Parser<'_, '_>, kind: SyntaxKind, allow_unnamed: bool) {
         dims(p);
     }
     m.complete(p, kind);
+}
+
+/// Checks if the upcoming tokens match `(IDENT '.')* 'this'` within a bounded 64-token window.
+fn at_receiver_this(p: &Parser<'_, '_>) -> bool {
+    let mut n = 0usize;
+    while n < 64 && p.nth_at(n, IDENT) && p.nth_at(n + 1, DOT) {
+        n += 2;
+    }
+    p.nth_at(n, THIS_KW)
 }
 
 /// Longest chain of array dimensions (`int[][][]...`) in one type. Each dimension nests the tree
