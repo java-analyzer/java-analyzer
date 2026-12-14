@@ -18,11 +18,20 @@ Parses every .java file under the given directories and writes a report.
 
 Report only: the exit code is 0 whatever the conformance results are, and non-zero only if the tool itself fails.
 """#
-    flag --valid help="A directory of files that must parse without errors (repeatable)" var=#true {
-        arg <DIR>
+    flag --valid help="Directory spec ([ID=]DIR[@LEVEL]) of files that must parse without errors (repeatable)" var=#true {
+        arg <SPEC>
     }
-    flag --invalid help="A directory of files that must produce at least one error (repeatable)" var=#true {
-        arg <DIR>
+    flag --invalid help="Directory spec ([ID=]DIR[@LEVEL]) of files that must produce at least one error (repeatable)" var=#true {
+        arg <SPEC>
+    }
+    flag --preview-jtreg help="Directory spec ([ID=]DIR[@LEVEL]) of OpenJDK javac jtreg files for positive preview tests (repeatable)" var=#true {
+        arg <SPEC>
+    }
+    flag --merge help="Existing conformance report.json shard to merge (repeatable)" var=#true {
+        arg <PATH>
+    }
+    flag --jobs help="Worker threads for parallel isolated file parsing [available parallelism]" {
+        arg <N>
     }
     flag --release help="Declared Java release version for parsing (default: latest)" {
         arg <N>

@@ -1,3 +1,199 @@
 # Known parser divergences and Spec 0002 robustness-limit exclusions.
 # Each entry matches a relative file path (or suffix) in a conformance corpus and excludes it from
 # unexpected gap counts while still recording it in `report.json` and `report.md`.
+
+# ---- OpenJDK build-preprocessed source templates ----
+
+[[divergence]]
+source = "jdk-11"
+path = "java.base/share/classes/module-info.java"
+reason = "OpenJDK 11 build-time GenModuleInfoSource template omits trailing ';' on two qualified exports (lines 307 and 309) prior to build preprocessing; fixed upstream in JDK 12."
+
+# ---- Spec 0002 deferred Unicode escapes outside literals ----
+
+[[divergence]]
+path = "MethodParameters/UncommonParamNames.java"
+reason = "Uses \\uXXXX Unicode escapes inside parameter identifiers (deferred in Spec 0002 Decision 1)."
+
+# ---- Withdrawn or superseded historical preview syntax ----
+
+# JDK 12 preview (JEP 325): value-break (`break <expr>;`) superseded by `yield` in JDK 13 (JEP 354).
+[[divergence]]
+source = "jdk-12-preview"
+path = "switchexpr/DefiniteAssignment1.java"
+reason = "Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield')."
+
+[[divergence]]
+source = "jdk-12-preview"
+path = "switchexpr/ExpressionSwitchBreaks1.java"
+reason = "Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield')."
+
+[[divergence]]
+source = "jdk-12-preview"
+path = "switchexpr/ExpressionSwitchBugs.java"
+reason = "Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield')."
+
+[[divergence]]
+source = "jdk-12-preview"
+path = "switchexpr/ExpressionSwitchDA.java"
+reason = "Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield')."
+
+[[divergence]]
+source = "jdk-12-preview"
+path = "switchexpr/ExpressionSwitchEmbedding.java"
+reason = "Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield')."
+
+[[divergence]]
+source = "jdk-12-preview"
+path = "switchexpr/ExpressionSwitchFallThrough1.java"
+reason = "Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield')."
+
+[[divergence]]
+source = "jdk-12-preview"
+path = "switchexpr/ExpressionSwitchInExpressionSwitch.java"
+reason = "Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield')."
+
+[[divergence]]
+source = "jdk-12-preview"
+path = "switchexpr/SwitchExpressionIsNotAConstant.java"
+reason = "Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield')."
+
+[[divergence]]
+source = "jdk-12-preview"
+path = "switchexpr/TryCatch.java"
+reason = "Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield')."
+
+# JDK 17 preview (JEP 406): `&&` pattern guards (superseded by `when` in JEP 427) and parenthesized patterns (removed in JEP 441).
+[[divergence]]
+source = "jdk-17-preview"
+path = "patterns/EnumTypeChanges.java"
+reason = "Uses JEP 406 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441)."
+
+[[divergence]]
+source = "jdk-17-preview"
+path = "patterns/Guards.java"
+reason = "Uses JEP 406 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441)."
+
+[[divergence]]
+source = "jdk-17-preview"
+path = "patterns/Parenthesized.java"
+reason = "Uses JEP 406 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-17-preview"
+path = "patterns/RawTypeBindingWarning.java"
+reason = "Uses JEP 406 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-17-preview"
+path = "patterns/SimpleAndGuardPattern.java"
+reason = "Uses JEP 406 '&&' pattern guards, superseded by 'when' in Java 19 (JEP 427)."
+
+[[divergence]]
+source = "jdk-17-preview"
+path = "patterns/Switches.java"
+reason = "Uses JEP 406 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441)."
+
+# JDK 18 preview (JEP 420): `&&` pattern guards (superseded by `when` in JEP 427) and parenthesized patterns (removed in JEP 441).
+[[divergence]]
+source = "jdk-18-preview"
+path = "patterns/EnumTypeChanges.java"
+reason = "Uses JEP 420 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441)."
+
+[[divergence]]
+source = "jdk-18-preview"
+path = "patterns/Guards.java"
+reason = "Uses JEP 420 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441)."
+
+[[divergence]]
+source = "jdk-18-preview"
+path = "patterns/Parenthesized.java"
+reason = "Uses JEP 420 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-18-preview"
+path = "patterns/RawTypeBindingWarning.java"
+reason = "Uses JEP 420 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-18-preview"
+path = "patterns/SimpleAndGuardPattern.java"
+reason = "Uses JEP 420 '&&' pattern guards, superseded by 'when' in Java 19 (JEP 427)."
+
+[[divergence]]
+source = "jdk-18-preview"
+path = "patterns/Switches.java"
+reason = "Uses JEP 420 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441)."
+
+# JDK 19 preview (JEP 427): parenthesized patterns `(Pattern)` removed in Java 21 (JEP 441).
+[[divergence]]
+source = "jdk-19-preview"
+path = "patterns/Guards.java"
+reason = "Uses JEP 427 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-19-preview"
+path = "patterns/Parenthesized.java"
+reason = "Uses JEP 427 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-19-preview"
+path = "patterns/RawTypeBindingWarning.java"
+reason = "Uses JEP 427 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-19-preview"
+path = "patterns/Switches.java"
+reason = "Uses JEP 427 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+# JDK 20 preview (JEP 432/433): parenthesized patterns and enhanced-for record deconstruction removed in Java 21 (JEPs 440/441).
+[[divergence]]
+source = "jdk-20-preview"
+path = "T8290379.java"
+reason = "Uses JEP 433 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-20-preview"
+path = "patterns/DeconstructionDesugaring.java"
+reason = "Uses JEP 432 enhanced-for record deconstruction patterns, removed in Java 21 (JEP 440)."
+
+[[divergence]]
+source = "jdk-20-preview"
+path = "patterns/ForEachPatterns.java"
+reason = "Uses JEP 432 enhanced-for record deconstruction patterns, removed in Java 21 (JEP 440)."
+
+[[divergence]]
+source = "jdk-20-preview"
+path = "patterns/ForEachTestAllAnalyzers.java"
+reason = "Uses JEP 432 enhanced-for record deconstruction patterns, removed in Java 21 (JEP 440)."
+
+[[divergence]]
+source = "jdk-20-preview"
+path = "patterns/GenericRecordDeconstructionPattern.java"
+reason = "Uses JEP 432 enhanced-for record deconstruction patterns, removed in Java 21 (JEP 440)."
+
+[[divergence]]
+source = "jdk-20-preview"
+path = "patterns/Guards.java"
+reason = "Uses JEP 433 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-20-preview"
+path = "patterns/Parenthesized.java"
+reason = "Uses JEP 433 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+[[divergence]]
+source = "jdk-20-preview"
+path = "patterns/RawTypeBindingWarning.java"
+reason = "Uses JEP 433 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441)."
+
+# JDK 21 & 22 preview (JEP 430/459): String Templates withdrawn in Java 23.
+[[divergence]]
+source = "jdk-21-preview"
+path = "template/T8312814.java"
+reason = "Uses JEP 430 String Templates (STR processor template literals), withdrawn in Java 23."
+
+[[divergence]]
+source = "jdk-22-preview"
+path = "template/T8312814.java"
+reason = "Uses JEP 459 String Templates (STR processor template literals), withdrawn in Java 23."

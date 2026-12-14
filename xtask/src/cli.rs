@@ -12,7 +12,7 @@ use crate::{
         self, BenchArgs, BenchPlotArgs, GenPlainArgs, OutputFormat, ServerSpec,
         probes::{OpCategory, Shape, Tier},
     },
-    conformance::{self, Config, Kind, Source},
+    conformance::{self, Config, Kind, Source, SourceFilter},
     diag_conformance::{self, DiagConformanceArgs},
     dist::{self, DistArgs},
     release_prep::{self, ReleasePrepArgs},
@@ -168,6 +168,129 @@ fn default_release() -> syntax::Release {
     syntax::Release::LATEST
 }
 
+/// Parsed `[ID=]DIR[@LEVEL]` source specification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedSourceSpec {
+    pub id: Option<String>,
+    pub dir: PathBuf,
+    pub level: syntax::LanguageLevel,
+}
+
+fn parse_source_spec_parts(
+    spec: &str,
+) -> Result<(Option<String>, PathBuf, Option<syntax::LanguageLevel>), String> {
+    let first_eq = spec.find('=');
+    let first_sep = spec.find(['/', '\\']);
+    let (id, rest) = match (first_eq, first_sep) {
+        (Some(eq_idx), sep) if sep.is_none_or(|s| eq_idx < s) => {
+            let id_part = &spec[..eq_idx];
+            if id_part.is_empty() {
+                return Err(format!("invalid source spec `{spec}`: empty ID before `=`"));
+            }
+            (Some(id_part.to_string()), &spec[eq_idx + 1..])
+        }
+        _ => (None, spec),
+    };
+
+    if rest.is_empty() {
+        return Err(format!(
+            "invalid source spec `{spec}`: empty directory path"
+        ));
+    }
+
+    if let Some((dir_part, level_part)) = rest.rsplit_once('@')
+        && !dir_part.is_empty()
+        && !level_part.contains(['/', '\\'])
+    {
+        let (release_part, has_preview) = if let Some(r) = level_part.strip_suffix("+preview") {
+            (r, true)
+        } else if let Some(r) = level_part.strip_suffix("-preview") {
+            (r, true)
+        } else {
+            (level_part, false)
+        };
+
+        match release_part.parse::<syntax::Release>() {
+            Ok(release) => {
+                return Ok((
+                    id,
+                    PathBuf::from(dir_part),
+                    Some(syntax::LanguageLevel::new(release, has_preview)),
+                ));
+            }
+            Err(err)
+                if level_part.starts_with(|c: char| c.is_ascii_digit())
+                    || level_part.starts_with("+preview")
+                    || level_part.starts_with("-preview") =>
+            {
+                return Err(format!("invalid source spec `{spec}`: {err}"));
+            }
+            Err(_) => {}
+        }
+    }
+
+    Ok((id, PathBuf::from(rest), None))
+}
+
+/// Parses a conformance source spec of the form `[ID=]DIR[@LEVEL]`.
+pub fn parse_source_spec(
+    spec: &str,
+    default_level: syntax::LanguageLevel,
+    force_preview: bool,
+) -> Result<ParsedSourceSpec, String> {
+    let (id, dir, explicit_level) = parse_source_spec_parts(spec)?;
+    let level = match explicit_level {
+        Some(lvl) => syntax::LanguageLevel::new(lvl.release, lvl.preview || force_preview),
+        None => syntax::LanguageLevel::new(
+            default_level.release,
+            default_level.preview || force_preview,
+        ),
+    };
+    Ok(ParsedSourceSpec { id, dir, level })
+}
+
+/// CLI wrapper around `[ID=]DIR[@LEVEL]` validated eagerly during argument parsing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSpecArg {
+    pub id: Option<String>,
+    pub dir: PathBuf,
+    pub explicit_level: Option<syntax::LanguageLevel>,
+}
+
+impl SourceSpecArg {
+    fn resolve(
+        self,
+        default_level: syntax::LanguageLevel,
+        force_preview: bool,
+    ) -> ParsedSourceSpec {
+        let level = match self.explicit_level {
+            Some(lvl) => syntax::LanguageLevel::new(lvl.release, lvl.preview || force_preview),
+            None => syntax::LanguageLevel::new(
+                default_level.release,
+                default_level.preview || force_preview,
+            ),
+        };
+        ParsedSourceSpec {
+            id: self.id,
+            dir: self.dir,
+            level,
+        }
+    }
+}
+
+impl std::str::FromStr for SourceSpecArg {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let (id, dir, explicit_level) = parse_source_spec_parts(s)?;
+        Ok(Self {
+            id,
+            dir,
+            explicit_level,
+        })
+    }
+}
+
 /// Parses every .java file under the given directories and writes a report.
 ///
 /// Report only: the exit code is 0 whatever the conformance results are, and non-zero only if the
@@ -175,12 +298,21 @@ fn default_release() -> syntax::Release {
 #[derive(Debug, usage::Args)]
 #[usage(crate = usage)]
 pub struct ConformanceCliArgs {
-    /// A directory of files that must parse without errors (repeatable)
-    #[usage(long, var, value_name = "DIR")]
-    pub valid: Vec<PathBuf>,
-    /// A directory of files that must produce at least one error (repeatable)
-    #[usage(long, var, value_name = "DIR")]
-    pub invalid: Vec<PathBuf>,
+    /// Directory spec ([ID=]DIR[@LEVEL]) of files that must parse without errors (repeatable)
+    #[usage(long, var, value_name = "SPEC")]
+    pub valid: Vec<SourceSpecArg>,
+    /// Directory spec ([ID=]DIR[@LEVEL]) of files that must produce at least one error (repeatable)
+    #[usage(long, var, value_name = "SPEC")]
+    pub invalid: Vec<SourceSpecArg>,
+    /// Directory spec ([ID=]DIR[@LEVEL]) of OpenJDK javac jtreg files for positive preview tests (repeatable)
+    #[usage(long = "preview-jtreg", var, value_name = "SPEC")]
+    pub preview_jtreg: Vec<SourceSpecArg>,
+    /// Existing conformance report.json shard to merge (repeatable)
+    #[usage(long, var, value_name = "PATH")]
+    pub merge: Vec<PathBuf>,
+    /// Worker threads for parallel isolated file parsing [available parallelism]
+    #[usage(long, value_name = "N")]
+    pub jobs: Option<NonZeroUsize>,
     /// Declared Java release version for parsing
     #[usage(long, value_name = "N", default_fn = default_release, default_note = "latest")]
     pub release: syntax::Release,
@@ -197,15 +329,47 @@ pub struct ConformanceCliArgs {
 
 impl From<ConformanceCliArgs> for Args {
     fn from(cli: ConformanceCliArgs) -> Self {
-        let mut sources = Vec::with_capacity(cli.valid.len() + cli.invalid.len());
-        sources.extend(cli.valid.into_iter().map(|p| (Kind::Valid, p)));
-        sources.extend(cli.invalid.into_iter().map(|p| (Kind::Invalid, p)));
+        let default_level = syntax::LanguageLevel::new(cli.release, cli.preview);
+        let mut sources =
+            Vec::with_capacity(cli.valid.len() + cli.preview_jtreg.len() + cli.invalid.len());
+        sources.extend(cli.valid.into_iter().map(|spec| {
+            let parsed = spec.resolve(default_level, false);
+            SourceArg {
+                id: parsed.id,
+                dir: parsed.dir,
+                kind: Kind::Valid,
+                level: parsed.level,
+                filter: SourceFilter::All,
+            }
+        }));
+        sources.extend(cli.preview_jtreg.into_iter().map(|spec| {
+            let parsed = spec.resolve(default_level, true);
+            SourceArg {
+                id: parsed.id,
+                dir: parsed.dir,
+                kind: Kind::Valid,
+                level: parsed.level,
+                filter: SourceFilter::PositivePreviewJtreg,
+            }
+        }));
+        sources.extend(cli.invalid.into_iter().map(|spec| {
+            let parsed = spec.resolve(default_level, false);
+            SourceArg {
+                id: parsed.id,
+                dir: parsed.dir,
+                kind: Kind::Invalid,
+                level: parsed.level,
+                filter: SourceFilter::All,
+            }
+        }));
         Self {
             config: ConfigArgs {
                 sources,
-                level: syntax::LanguageLevel::new(cli.release, cli.preview),
+                level: default_level,
                 timeout_secs: cli.timeout.get(),
+                jobs: cli.jobs.map_or_else(conformance::default_jobs, NonZeroUsize::get),
             },
+            merge: cli.merge,
             out: cli.out,
         }
     }
@@ -312,15 +476,27 @@ impl From<BenchCliArgs> for BenchArgs {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Args {
     pub config: ConfigArgs,
+    pub merge: Vec<PathBuf>,
     pub out: PathBuf,
+}
+
+/// A resolved source argument from the conformance CLI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceArg {
+    pub id: Option<String>,
+    pub dir: PathBuf,
+    pub kind: Kind,
+    pub level: syntax::LanguageLevel,
+    pub filter: SourceFilter,
 }
 
 /// The parts of [`Config`] that come from the command line.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ConfigArgs {
-    pub sources: Vec<(Kind, PathBuf)>,
+    pub sources: Vec<SourceArg>,
     pub level: syntax::LanguageLevel,
     pub timeout_secs: u64,
+    pub jobs: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -376,15 +552,23 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, Str
     }
 }
 
-/// Source ids are the directory names, made unique by a numeric suffix if needed.
-fn source_ids(sources: &[(Kind, PathBuf)]) -> Vec<String> {
+/// Source ids come from an explicit `ID=` prefix or the directory name, made unique by a
+/// numeric suffix if needed.
+fn source_ids(sources: &[SourceArg]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
-    for (_, dir) in sources {
-        let base = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "source".to_string());
+    for source in sources {
+        let base = source
+            .id
+            .clone()
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| {
+                source
+                    .dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| "source".to_string())
+            });
         let mut id = base.clone();
         let mut n = 2;
         while ids.contains(&id) {
@@ -409,14 +593,17 @@ pub fn to_config(args: &ConfigArgs) -> Config {
             .sources
             .iter()
             .zip(ids)
-            .map(|((kind, dir), id)| Source {
+            .map(|(source, id)| Source {
                 id,
-                dir: dir.clone(),
-                kind: *kind,
+                dir: source.dir.clone(),
+                kind: source.kind,
+                level: source.level,
+                filter: source.filter,
             })
             .collect(),
         level: args.level,
         timeout: Duration::from_secs(args.timeout_secs),
+        jobs: args.jobs,
         known_divergences,
     }
 }
@@ -448,11 +635,28 @@ pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
 
 fn run_conformance(args: Args) -> i32 {
     let config = to_config(&args.config);
-    if config.sources.is_empty() {
+    if config.sources.is_empty() && args.merge.is_empty() {
         eprintln!("note: no sources given (use --valid / --invalid); writing an empty report");
     }
     crate::isolate::silence_panics();
-    let (report, took) = conformance::timed(|| conformance::run(&config));
+    let (res, took) = conformance::timed(|| -> Result<conformance::Report, String> {
+        let mut sources = Vec::new();
+        for path in &args.merge {
+            let shard = conformance::load_report_json(path)?;
+            sources.extend(shard.sources);
+        }
+        if !config.sources.is_empty() {
+            sources.extend(conformance::run(&config).sources);
+        }
+        Ok(conformance::Report { sources })
+    });
+    let report = match res {
+        Ok(report) => report,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return 1;
+        }
+    };
     if let Err(e) = conformance::write_report(&report, &args.out) {
         eprintln!(
             "error: cannot write the report to {}: {e}",

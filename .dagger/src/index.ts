@@ -14,6 +14,7 @@ import {
 import {
   assembleConformanceReport,
   runDiagConformance,
+  runExperimentalConformance,
   runParserConformance,
 } from "./conformance.js"
 import {
@@ -109,16 +110,30 @@ export class JavaAnalyzer {
   }
 
   /**
-   * Run parser conformance checks against pinned library corpora and optional OpenJDK (`latest`, `lts`, `<N>`, `<tag>`, or `none`).
+   * Run parser conformance checks against pinned library corpora and optional OpenJDK (`all`, `lts`, `latest`, `none`, or comma/range subsets like `8,17,21..27`) plus `--enable-preview` variants (`auto`, `all`, `none`).
    */
   @func()
   async conformance(
     @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
     source: Directory,
     jdkSpec = "latest",
+    previewVariants = "auto",
   ): Promise<Directory> {
     const bins = await buildReleaseBins(source)
-    return runParserConformance(bins.xtask, jdkSpec)
+    return runParserConformance(bins.xtask, jdkSpec, previewVariants)
+  }
+
+  /**
+   * Run report-only experimental parser conformance against upcoming OpenJDK mainline (`jdk-head`) and Project Valhalla (`valhalla`).
+   */
+  @func()
+  async conformanceExperimental(
+    @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
+    source: Directory,
+    targets = "all",
+  ): Promise<Directory> {
+    const bins = await buildReleaseBins(source)
+    return runExperimentalConformance(bins.xtask, targets)
   }
 
   /**
@@ -157,6 +172,8 @@ export class JavaAnalyzer {
     source: Directory,
     strict = false,
     revision = "unknown",
+    jdkSpec = "all",
+    previewVariants = "auto",
   ): Promise<Directory> {
     const rustSource = source.withoutFile("CONFORMANCE.md")
     const bins = await buildReleaseBins(rustSource)
@@ -164,7 +181,7 @@ export class JavaAnalyzer {
     const [checks, conformanceDir, diagnosticsFile, workspaceCorpusDir] =
       await Promise.all([
         captureClippyAndTests(rustSource),
-        runParserConformance(bins.xtask, "latest"),
+        runParserConformance(bins.xtask, jdkSpec, previewVariants),
         runDiagConformance(bins.xtask, "syntax", "latest"),
         runWorkspaceCorpus(bins.javaAnalyzer, ""),
       ])

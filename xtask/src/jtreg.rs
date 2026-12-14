@@ -96,6 +96,265 @@ pub fn classify(
     }
 }
 
+/// Returns `true` when `source` is a positive jtreg preview test targeting `target_release`.
+///
+/// Only block comments (`/* ... */` or `/** ... */`) outside string/text-block/char literals and
+/// line comments that contain an `@test` tag are inspected. Helper files without `@test`, negative
+/// `@compile/fail...` / `@run compile/fail...` tests, non-preview tests, and tests pinned to a
+/// different explicit `-source`/`--release` version return `false`.
+pub fn is_positive_preview_test(source: &str, target_release: Release) -> bool {
+    let mut found_test_block = false;
+    let mut preview_enabled = false;
+
+    for comment in extract_block_comments(source) {
+        let directives = extract_comment_directives(comment);
+        if !directives
+            .iter()
+            .any(|d| d.tag == "test" || d.tag.starts_with("test/"))
+        {
+            continue;
+        }
+        found_test_block = true;
+
+        for d in directives {
+            if d.tag == "enablePreview" {
+                preview_enabled = true;
+                continue;
+            }
+            if d.tag == "compile" || d.tag.starts_with("compile/") {
+                if d.tag.split('/').skip(1).any(|m| m == "fail") {
+                    return false;
+                }
+                if d.args.iter().any(|a| a == "--enable-preview") {
+                    preview_enabled = true;
+                }
+                if !compile_release_matches(&d.args, target_release) {
+                    return false;
+                }
+                continue;
+            }
+            if d.tag == "run" || d.tag.starts_with("run/") {
+                if d.args
+                    .first()
+                    .is_some_and(|a| a.starts_with("compile/fail"))
+                {
+                    return false;
+                }
+                let is_preview_run_action = d
+                    .args
+                    .first()
+                    .and_then(|a| a.split('/').next())
+                    .is_some_and(|kind| matches!(kind, "main" | "compile" | "junit" | "testng"));
+                if is_preview_run_action && d.args.iter().any(|a| a == "--enable-preview") {
+                    preview_enabled = true;
+                }
+            }
+        }
+    }
+
+    found_test_block && preview_enabled
+}
+
+fn compile_release_matches(args: &[String], target_release: Release) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let ver = match args.get(i).map(String::as_str) {
+            Some("-source" | "--source" | "--release") => {
+                i += 1;
+                args.get(i).map(String::as_str)
+            }
+            Some(arg) => arg
+                .strip_prefix("--release=")
+                .or_else(|| arg.strip_prefix("--source=")),
+            None => None,
+        };
+        if let Some(ver) = ver
+            && ver != "${jdk.version}"
+        {
+            let numeric = ver.strip_prefix("1.").unwrap_or(ver);
+            if let Ok(v) = numeric.parse::<u16>()
+                && Release::new(v) != target_release
+            {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+struct CommentDirective {
+    tag: String,
+    args: Vec<String>,
+}
+
+fn extract_block_comments(source: &str) -> Vec<&str> {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut comments = Vec::new();
+    let mut i = 0;
+
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                i += 2;
+                while let Some(&c) = bytes.get(i) {
+                    i += 1;
+                    if c == b'\n' {
+                        break;
+                    }
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let start = i;
+                i += 2;
+                let mut closed = false;
+                while let Some(&c) = bytes.get(i) {
+                    if c == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if closed && let Some(slice) = source.get(start..i) {
+                    comments.push(slice);
+                }
+            }
+            b'"' if bytes.get(i + 1) == Some(&b'"') && bytes.get(i + 2) == Some(&b'"') => {
+                i += 3;
+                while let Some(&c) = bytes.get(i) {
+                    if c == b'\\' {
+                        i = (i + 2).min(len);
+                        continue;
+                    }
+                    if c == b'"'
+                        && bytes.get(i + 1) == Some(&b'"')
+                        && bytes.get(i + 2) == Some(&b'"')
+                    {
+                        i += 3;
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'"' => {
+                i += 1;
+                while let Some(&c) = bytes.get(i) {
+                    i += 1;
+                    if c == b'\\' {
+                        if i < len {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                    if c == b'"' || c == b'\n' || c == b'\r' {
+                        break;
+                    }
+                }
+            }
+            b'\'' => {
+                i += 1;
+                while let Some(&c) = bytes.get(i) {
+                    i += 1;
+                    if c == b'\\' {
+                        if i < len {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                    if c == b'\'' || c == b'\n' || c == b'\r' {
+                        break;
+                    }
+                }
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    comments
+}
+
+fn clean_comment_line(raw_line: &str) -> &str {
+    let mut s = raw_line.trim();
+    if let Some(after_open) = s.strip_prefix("/*") {
+        s = after_open;
+    }
+    if let Some(before_close) = s.strip_suffix("*/") {
+        s = before_close;
+    }
+    s.trim_start().trim_start_matches('*').trim()
+}
+
+fn is_inline_jtreg_tag(token: &str) -> bool {
+    let Some(rest) = token.strip_prefix('@') else {
+        return false;
+    };
+    let name = rest.split('/').next().unwrap_or(rest);
+    matches!(name, "test" | "enablePreview" | "compile" | "run")
+}
+
+fn extract_comment_directives(comment: &str) -> Vec<CommentDirective> {
+    let mut out = Vec::new();
+    let mut current: Option<CommentDirective> = None;
+
+    for raw_line in comment.lines() {
+        let trimmed = clean_comment_line(raw_line);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut words = trimmed.split_whitespace();
+        let Some(first) = words.next() else {
+            continue;
+        };
+
+        if let Some(tag) = first.strip_prefix('@') {
+            if let Some(prev) = current.take() {
+                out.push(prev);
+            }
+            if tag.is_empty() {
+                continue;
+            }
+            current = Some(CommentDirective {
+                tag: tag.to_string(),
+                args: Vec::new(),
+            });
+        } else if let Some(active) = &mut current {
+            active.args.push(first.to_string());
+        } else {
+            continue;
+        }
+
+        for word in words {
+            let in_prose_tag = current
+                .as_ref()
+                .is_some_and(|d| matches!(d.tag.as_str(), "summary" | "author" | "comment"));
+            if !in_prose_tag && is_inline_jtreg_tag(word) {
+                if let Some(prev) = current.take() {
+                    out.push(prev);
+                }
+                if let Some(tag) = word.strip_prefix('@')
+                    && !tag.is_empty()
+                {
+                    current = Some(CommentDirective {
+                        tag: tag.to_string(),
+                        args: Vec::new(),
+                    });
+                }
+            } else if let Some(active) = &mut current {
+                active.args.push(word.to_string());
+            }
+        }
+    }
+
+    if let Some(last) = current {
+        out.push(last);
+    }
+    out
+}
+
 struct CompileDirective {
     fail: bool,
     ref_out: Option<String>,

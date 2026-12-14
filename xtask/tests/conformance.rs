@@ -6,8 +6,8 @@
 use std::{fs, path::Path, time::Duration};
 
 use xtask::{
-    cli::{self, Command},
-    conformance::{self, Config, Kind, KnownDivergence, Outcome, Source},
+    cli::{self, Command, ParsedSourceSpec, SourceArg},
+    conformance::{self, Config, Kind, KnownDivergence, Outcome, Source, SourceFilter},
     isolate::{Isolated, run_isolated},
     jtreg::{self, Expectation, JtregCase},
 };
@@ -31,6 +31,7 @@ fn config(sources: Vec<Source>) -> Config {
         sources,
         level: syntax::LanguageLevel::latest(),
         timeout: Duration::from_secs(5),
+        jobs: 2,
         known_divergences: Vec::new(),
     }
 }
@@ -40,6 +41,8 @@ fn source(id: &str, dir: &Path, kind: Kind) -> Source {
         id: id.to_string(),
         dir: dir.to_path_buf(),
         kind,
+        level: syntax::LanguageLevel::latest(),
+        filter: SourceFilter::All,
     }
 }
 
@@ -211,6 +214,7 @@ fn report_files_are_written_with_the_documented_schema() {
     let source = &json["sources"][0];
     assert_eq!(source["id"], "valid");
     assert_eq!(source["kind"], "valid");
+    assert_eq!(source["level"], "Java 27");
     assert_eq!(source["files"], 2);
     assert_eq!(source["conforming"], 1);
     assert_eq!(source["gaps"][0]["path"], "Bad.java");
@@ -220,7 +224,7 @@ fn report_files_are_written_with_the_documented_schema() {
     let markdown = fs::read_to_string(out.join("report.md")).unwrap();
     assert!(markdown.contains("Critical findings: none"));
     assert!(
-        markdown.contains("| valid | valid | 2 | 1 | 50.0% | 0 |"),
+        markdown.contains("| valid | Java 27 | valid | 2 | 1 | 50.0% | 0 |"),
         "{markdown}"
     );
     assert!(markdown.contains("`Bad.java`"));
@@ -259,6 +263,10 @@ fn command_line_parsing() {
         "a",
         "--invalid",
         "b",
+        "--preview-jtreg",
+        "jdk-21-prev=c@21",
+        "--jobs",
+        "4",
         "--timeout",
         "9",
     ]))
@@ -266,11 +274,34 @@ fn command_line_parsing() {
     {
         Command::Conformance(parsed) => {
             assert_eq!(parsed.config.timeout_secs, 9);
+            assert_eq!(parsed.config.jobs, 4);
             assert_eq!(parsed.config.level, syntax::LanguageLevel::latest());
             assert_eq!(parsed.out, Path::new("target/conformance"));
             assert_eq!(
                 parsed.config.sources,
-                [(Kind::Valid, "a".into()), (Kind::Invalid, "b".into())]
+                [
+                    SourceArg {
+                        id: None,
+                        dir: "a".into(),
+                        kind: Kind::Valid,
+                        level: syntax::LanguageLevel::latest(),
+                        filter: SourceFilter::All,
+                    },
+                    SourceArg {
+                        id: Some("jdk-21-prev".to_string()),
+                        dir: "c".into(),
+                        kind: Kind::Valid,
+                        level: syntax::LanguageLevel::new(syntax::Release::JAVA_21, true),
+                        filter: SourceFilter::PositivePreviewJtreg,
+                    },
+                    SourceArg {
+                        id: None,
+                        dir: "b".into(),
+                        kind: Kind::Invalid,
+                        level: syntax::LanguageLevel::latest(),
+                        filter: SourceFilter::All,
+                    },
+                ]
             );
         }
         other => panic!("{other:?}"),
@@ -291,6 +322,10 @@ fn command_line_parsing() {
                 parsed.config.level,
                 syntax::LanguageLevel::new(syntax::Release::JAVA_14, true)
             );
+            assert_eq!(
+                parsed.config.sources[0].level,
+                syntax::LanguageLevel::new(syntax::Release::JAVA_14, true)
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -304,10 +339,90 @@ fn command_line_parsing() {
         &["frobnicate"][..],
         &["conformance", "--bogus"],
         &["conformance", "--valid"],
+        &["conformance", "--valid", "=bad"],
+        &["conformance", "--valid", "id="],
+        &["conformance", "--valid", "dir@0"],
+        &["conformance", "--valid", "dir@99abc"],
+        &["conformance", "--jobs", "0"],
         &["conformance", "--timeout", "0"],
         &["conformance", "--timeout", "soon"],
     ] {
         assert!(cli::parse_args(args(bad)).is_err(), "{bad:?}");
+        assert_eq!(cli::run(args(bad)), 2, "{bad:?}");
+    }
+}
+
+#[test]
+fn parse_source_spec_handles_ids_levels_and_paths_with_special_chars() {
+    let default_level = syntax::LanguageLevel::latest();
+
+    assert_eq!(
+        cli::parse_source_spec("jdk-8=/corpora/jdk-8@8", default_level, false).unwrap(),
+        ParsedSourceSpec {
+            id: Some("jdk-8".to_string()),
+            dir: "/corpora/jdk-8".into(),
+            level: syntax::LanguageLevel::new(syntax::Release::JAVA_8, false),
+        }
+    );
+    assert_eq!(
+        cli::parse_source_spec(
+            "jdk-21-preview=/corpora/jdk-21-preview@21+preview",
+            default_level,
+            false,
+        )
+        .unwrap(),
+        ParsedSourceSpec {
+            id: Some("jdk-21-preview".to_string()),
+            dir: "/corpora/jdk-21-preview".into(),
+            level: syntax::LanguageLevel::new(syntax::Release::JAVA_21, true),
+        }
+    );
+    assert_eq!(
+        cli::parse_source_spec("foo=bar@14-preview", default_level, false).unwrap(),
+        ParsedSourceSpec {
+            id: Some("foo".to_string()),
+            dir: "bar".into(),
+            level: syntax::LanguageLevel::new(syntax::Release::JAVA_14, true),
+        }
+    );
+    assert_eq!(
+        cli::parse_source_spec("/tmp/a=b/src", default_level, false).unwrap(),
+        ParsedSourceSpec {
+            id: None,
+            dir: "/tmp/a=b/src".into(),
+            level: default_level,
+        }
+    );
+    assert_eq!(
+        cli::parse_source_spec("/tmp/foo@bar/src", default_level, false).unwrap(),
+        ParsedSourceSpec {
+            id: None,
+            dir: "/tmp/foo@bar/src".into(),
+            level: default_level,
+        }
+    );
+    assert_eq!(
+        cli::parse_source_spec("/tmp/foo@bar", default_level, true).unwrap(),
+        ParsedSourceSpec {
+            id: None,
+            dir: "/tmp/foo@bar".into(),
+            level: syntax::LanguageLevel::new(default_level.release, true),
+        }
+    );
+    assert_eq!(
+        cli::parse_source_spec("jtreg@21", default_level, true).unwrap(),
+        ParsedSourceSpec {
+            id: None,
+            dir: "jtreg".into(),
+            level: syntax::LanguageLevel::new(syntax::Release::JAVA_21, true),
+        }
+    );
+
+    for bad in ["", "=foo", "foo=", "dir@0", "dir@99abc", "dir@+preview", "dir@14+prev"] {
+        assert!(
+            cli::parse_source_spec(bad, default_level, false).is_err(),
+            "expected error for {bad:?}"
+        );
     }
 }
 
@@ -459,6 +574,136 @@ fn jtreg_header_parsing_and_allowlist_classification() {
     ));
 }
 
+#[test]
+fn positive_preview_jtreg_classifier_covers_all_cases() {
+    use syntax::Release;
+
+    // 1. Modern `@test` + `@enablePreview` with `@run main` and `/** ... */` Javadoc-style header
+    // (like Valhalla's CanonicalCtorTest.java).
+    let modern_javadoc = "\
+/**
+ * @test
+ * @summary Check preview feature
+ * @enablePreview
+ * @run main/othervm CanonicalCtorTest
+ */
+class CanonicalCtorTest {}
+";
+    assert!(jtreg::is_positive_preview_test(modern_javadoc, Release::JAVA_21));
+    assert!(jtreg::is_positive_preview_test(modern_javadoc, Release::JAVA_27));
+
+    // 2. JDK 12-17 `@test` + `@compile --enable-preview -source ${jdk.version} Foo.java`.
+    let jdk12_17 = "\
+/*
+ * @test
+ * @compile --enable-preview
+ *          -source ${jdk.version} Foo.java
+ * @run main/othervm --enable-preview Foo
+ */
+class Foo {}
+";
+    assert!(jtreg::is_positive_preview_test(jdk12_17, Release::JAVA_14));
+
+    // Also `--run compile/junit/testng --enable-preview` without `@enablePreview`.
+    let run_junit = "\
+/* @test
+ * @run junit/othervm --enable-preview JunitPreviewTest
+ */
+class JunitPreviewTest {}
+";
+    assert!(jtreg::is_positive_preview_test(run_junit, Release::JAVA_21));
+
+    // 3. Rejection of `@test` + `@enablePreview` + `@compile/fail/ref=Foo.out Foo.java`.
+    let compile_fail = "\
+/*
+ * @test
+ * @enablePreview
+ * @compile/fail/ref=Foo.out -XDrawDiagnostics Foo.java
+ */
+class Foo {
+";
+    assert!(!jtreg::is_positive_preview_test(compile_fail, Release::JAVA_21));
+
+    // 4. Rejection of `@run compile/fail`.
+    let run_compile_fail = "\
+/*
+ * @test
+ * @enablePreview
+ * @run compile/fail/ref=Bad.out Bad.java
+ */
+class Bad {}
+";
+    assert!(!jtreg::is_positive_preview_test(run_compile_fail, Release::JAVA_21));
+
+    // 5. Rejection of helper files without `@test`.
+    let helper = "\
+/*
+ * Helper class for another @enablePreview test.
+ * @compile --enable-preview Helper.java
+ */
+class Helper {}
+";
+    assert!(!jtreg::is_positive_preview_test(helper, Release::JAVA_21));
+
+    // 6. Rejection of non-preview `@test` files.
+    let non_preview = "\
+/*
+ * @test
+ * @compile Plain.java
+ * @run main Plain
+ */
+class Plain {}
+";
+    assert!(!jtreg::is_positive_preview_test(non_preview, Release::JAVA_21));
+
+    // 7. Rejection of explicit mismatched `-source 12` / `--release 12` / `--release=12` when target is 21.
+    for flag in ["-source 12", "--source 12", "--release 12", "--release=12"] {
+        let mismatched = format!(
+            "/* @test\n * @compile --enable-preview {flag} OldPreview.java\n */\nclass OldPreview {{}}\n"
+        );
+        assert!(
+            !jtreg::is_positive_preview_test(&mismatched, Release::JAVA_21),
+            "should reject {flag} when target is 21"
+        );
+        assert!(
+            jtreg::is_positive_preview_test(&mismatched, Release::JAVA_12),
+            "should accept {flag} when target is 12"
+        );
+    }
+
+    // 8. Ignore `"/* @test @enablePreview @compile/fail */"` inside a string literal when outer
+    // header is positive.
+    let string_with_fake_fail = r#"
+/*
+ * @test
+ * @enablePreview
+ * @run main OuterPositive
+ */
+class OuterPositive {
+    String trap = "/* @test @enablePreview @compile/fail */";
+    String blockTrap = """
+        /* @test @enablePreview @compile/fail */
+        """;
+}
+"#;
+    assert!(jtreg::is_positive_preview_test(
+        string_with_fake_fail,
+        Release::JAVA_21
+    ));
+
+    // And vice versa: negative outer header with positive fake header inside a string literal.
+    let string_with_fake_positive = r#"
+/* @test @enablePreview @compile/fail */
+class OuterNegative {
+    String trap = "/* @test @enablePreview @run main FakePositive */";
+}
+"#;
+    assert!(!jtreg::is_positive_preview_test(
+        string_with_fake_positive,
+        Release::JAVA_21
+    ));
+}
+
 // ---- known divergences ----
 
 #[test]
@@ -467,42 +712,154 @@ fn known_divergences_are_excluded_from_unexpected_gaps() {
 [[divergence]]
 path = "sub/KnownLongChain.java"
 reason = "Exceeds MAX_CHAIN limit"
+
+[[divergence]]
+source = "jdk-8"
+path = "Scoped.java"
+reason = "JDK 8 only exclusion"
 "#;
     let divergences = conformance::parse_known_divergences(toml_text).unwrap();
     assert_eq!(
         divergences,
-        vec![KnownDivergence {
-            path: "sub/KnownLongChain.java".to_string(),
-            reason: "Exceeds MAX_CHAIN limit".to_string(),
-        }]
+        vec![
+            KnownDivergence {
+                source: None,
+                path: "sub/KnownLongChain.java".to_string(),
+                reason: "Exceeds MAX_CHAIN limit".to_string(),
+            },
+            KnownDivergence {
+                source: Some("jdk-8".to_string()),
+                path: "Scoped.java".to_string(),
+                reason: "JDK 8 only exclusion".to_string(),
+            },
+        ]
     );
 
-    let valid = scratch("known-div-valid");
-    write(&valid, "Good.java", "class Good {}");
-    write(&valid, "sub/KnownLongChain.java", "class KnownLongChain {");
-    write(&valid, "Unexpected.java", "class Unexpected {");
+    let valid_jdk8 = scratch("known-div-jdk8");
+    write(&valid_jdk8, "Good.java", "class Good {}");
+    write(&valid_jdk8, "sub/KnownLongChain.java", "class KnownLongChain {");
+    write(&valid_jdk8, "Scoped.java", "class Scoped {");
+    write(&valid_jdk8, "Unexpected.java", "class Unexpected {");
+
+    let valid_jdk27 = scratch("known-div-jdk27");
+    write(&valid_jdk27, "Scoped.java", "class Scoped {");
+
     let out = scratch("known-div-out");
 
-    let mut cfg = config(vec![source("jdk", &valid, Kind::Valid)]);
+    let mut cfg = config(vec![
+        source("jdk-8", &valid_jdk8, Kind::Valid),
+        source("jdk-27", &valid_jdk27, Kind::Valid),
+    ]);
     cfg.known_divergences = divergences;
     let report = conformance::run(&cfg);
     conformance::write_report(&report, &out).unwrap();
 
-    let s = &report.sources[0];
-    let unexpected: Vec<_> = s.gaps().map(|r| r.path.as_str()).collect();
+    let s8 = &report.sources[0];
+    let unexpected8: Vec<_> = s8.gaps().map(|r| r.path.as_str()).collect();
     assert_eq!(
-        unexpected,
+        unexpected8,
         ["Unexpected.java"],
-        "known divergence must be excluded from unexpected gaps"
+        "known divergences (unscoped and matching source) must be excluded from unexpected gaps"
     );
-    let known: Vec<_> = s
+    let known8: Vec<_> = s8
         .known_divergences()
         .map(|(r, _)| r.path.as_str())
         .collect();
-    assert_eq!(known, ["sub/KnownLongChain.java"]);
+    assert_eq!(known8, ["Scoped.java", "sub/KnownLongChain.java"]);
 
-    let failures = fs::read_to_string(out.join("failures/jdk/completeness.txt")).unwrap();
+    let s27 = &report.sources[1];
+    let unexpected27: Vec<_> = s27.gaps().map(|r| r.path.as_str()).collect();
+    assert_eq!(
+        unexpected27,
+        ["Scoped.java"],
+        "source-scoped divergence for jdk-8 must NOT exclude jdk-27"
+    );
+
+    let failures = fs::read_to_string(out.join("failures/jdk-8/completeness.txt")).unwrap();
     assert_eq!(failures, "Unexpected.java\n");
+}
+
+#[test]
+fn per_source_levels_preview_jtreg_filtering_and_parallel_determinism() {
+    let java8_dir = scratch("multi-jdk-8");
+    write(&java8_dir, "UnderscoreIdent.java", "class UnderscoreIdent { int _ = 1; }");
+
+    let java21_dir = scratch("multi-jdk-21");
+    write(&java21_dir, "UnnamedVar.java", "class UnnamedVar { void f() { int _ = 1; } }");
+
+    let jtreg_dir = scratch("multi-jtreg-21-prev");
+    write(
+        &jtreg_dir,
+        "Positive.java",
+        "/* @test\n * @enablePreview\n * @run main Positive\n */\nclass Positive { void f() { int _ = 1; } }\n",
+    );
+    write(
+        &jtreg_dir,
+        "Negative.java",
+        "/* @test\n * @enablePreview\n * @compile/fail/ref=Negative.out Negative.java\n */\nclass Negative {\n",
+    );
+    write(
+        &jtreg_dir,
+        "Helper.java",
+        "/* Helper without test tag */\nclass Helper {\n",
+    );
+
+    let empty_jtreg_dir = scratch("multi-jtreg-empty");
+    write(
+        &empty_jtreg_dir,
+        "NotPreview.java",
+        "/* @test\n * @compile Plain.java\n */\nclass Plain {}\n",
+    );
+
+    let mut cfg = config(vec![
+        Source {
+            id: "jdk-8".to_string(),
+            dir: java8_dir,
+            kind: Kind::Valid,
+            level: syntax::LanguageLevel::new(syntax::Release::JAVA_8, false),
+            filter: SourceFilter::All,
+        },
+        Source {
+            id: "jdk-21".to_string(),
+            dir: java21_dir,
+            kind: Kind::Valid,
+            level: syntax::LanguageLevel::new(syntax::Release::JAVA_21, false),
+            filter: SourceFilter::All,
+        },
+        Source {
+            id: "jdk-21-preview".to_string(),
+            dir: jtreg_dir,
+            kind: Kind::Valid,
+            level: syntax::LanguageLevel::new(syntax::Release::JAVA_21, true),
+            filter: SourceFilter::PositivePreviewJtreg,
+        },
+        Source {
+            id: "jdk-12-preview".to_string(),
+            dir: empty_jtreg_dir,
+            kind: Kind::Valid,
+            level: syntax::LanguageLevel::new(syntax::Release::JAVA_12, true),
+            filter: SourceFilter::PositivePreviewJtreg,
+        },
+    ]);
+    cfg.jobs = 4;
+
+    let report = conformance::run(&cfg);
+    assert_eq!(report.sources[0].conforming(), 1);
+    // Java 21 without preview rejects unnamed `_` variable (preview in 21, stable in 22).
+    assert_eq!(report.sources[1].conforming(), 0);
+    // PositivePreviewJtreg selects only Positive.java and parses it with preview=true.
+    assert_eq!(report.sources[2].results.len(), 1);
+    assert_eq!(report.sources[2].results[0].path, "Positive.java");
+    assert_eq!(report.sources[2].conforming(), 1);
+    assert!(report.sources[2].skipped_files.is_empty());
+    // Empty after PositivePreviewJtreg filtering records a clean skip reason.
+    assert!(
+        report.sources[3]
+            .skipped
+            .as_deref()
+            .unwrap()
+            .contains("no positive preview jtreg .java files")
+    );
 }
 
 #[test]
@@ -520,6 +877,7 @@ fn plaintext_summary_table_is_aligned_with_totals_and_notes() {
         source("empty-src", &empty, Kind::Valid),
     ]);
     cfg.known_divergences = vec![KnownDivergence {
+        source: None,
         path: "Known.java".to_string(),
         reason: "known limit".to_string(),
     }];
@@ -531,14 +889,252 @@ fn plaintext_summary_table_is_aligned_with_totals_and_notes() {
     let note_sep = "-".repeat(skip_note.len());
     let expected = format!(
         "\
-Source        Files  Conforming     Rate  Critical  Notes
-------------  -----  ----------  -------  --------  {note_sep}
-commons-lang      1           1  100.0%          0  clean
-jdk-27-ga         2           1  100.0%*         0  1 known divergence(s)
-empty-src         -           -       -          -  {skip_note}
-------------  -----  ----------  -------  --------  {note_sep}
-Total             3           2  100.0%*         0  1 known divergence(s)
+Source        Level    Files  Conforming     Rate  Critical  Notes
+------------  -------  -----  ----------  -------  --------  {note_sep}
+commons-lang  Java 27      1           1  100.0%          0  clean
+jdk-27-ga     Java 27      2           1  100.0%*         0  1 known divergence(s)
+empty-src     Java 27      -           -       -          -  {skip_note}
+------------  -------  -----  ----------  -------  --------  {note_sep}
+Total                      3           2  100.0%*         0  1 known divergence(s)
 "
     );
     assert_eq!(table, expected);
+}
+
+#[test]
+fn merging_report_shards_is_lossless_and_matches_combined_run() {
+    let valid_dir = scratch("merge-valid");
+    write(&valid_dir, "Good.java", "class Good {}");
+    write(&valid_dir, "Broken.java", "class Broken {");
+    // Matches the unscoped entry in `xtask/conformance/known-divergences.toml`.
+    write(
+        &valid_dir,
+        "MethodParameters/UncommonParamNames.java",
+        "class \\u0041 {",
+    );
+    fs::write(valid_dir.join("BadUtf8.java"), [0xff, 0xfe]).unwrap();
+
+    let invalid_dir = scratch("merge-invalid");
+    write(&invalid_dir, "Bad.java", "class Bad {");
+    write(&invalid_dir, "UnexpectedClean.java", "class UnexpectedClean {}");
+
+    let empty_dir = scratch("merge-empty");
+
+    let valid_spec = format!("v={valid_dir}@21", valid_dir = valid_dir.display());
+    let invalid_spec = format!(
+        "inv={invalid_dir}@21+preview",
+        invalid_dir = invalid_dir.display()
+    );
+    let empty_spec = format!("skip={empty_dir}@8", empty_dir = empty_dir.display());
+
+    let combined_out = scratch("merge-combined-out");
+    assert_eq!(
+        cli::run(args(&[
+            "conformance",
+            "--valid",
+            &valid_spec,
+            "--invalid",
+            &invalid_spec,
+            "--invalid",
+            &empty_spec,
+            "--out",
+            combined_out.to_str().unwrap(),
+        ])),
+        0
+    );
+
+    let shard1_out = scratch("merge-shard1-out");
+    assert_eq!(
+        cli::run(args(&[
+            "conformance",
+            "--valid",
+            &valid_spec,
+            "--out",
+            shard1_out.to_str().unwrap(),
+        ])),
+        0
+    );
+
+    let shard2_out = scratch("merge-shard2-out");
+    assert_eq!(
+        cli::run(args(&[
+            "conformance",
+            "--invalid",
+            &invalid_spec,
+            "--invalid",
+            &empty_spec,
+            "--out",
+            shard2_out.to_str().unwrap(),
+        ])),
+        0
+    );
+
+    let merged_out = scratch("merge-merged-out");
+    let shard1_json = shard1_out.join("report.json");
+    let shard2_json = shard2_out.join("report.json");
+    assert_eq!(
+        cli::run(args(&[
+            "conformance",
+            "--merge",
+            shard1_json.to_str().unwrap(),
+            "--merge",
+            shard2_json.to_str().unwrap(),
+            "--out",
+            merged_out.to_str().unwrap(),
+        ])),
+        0
+    );
+
+    assert_eq!(
+        fs::read_to_string(merged_out.join("report.json")).unwrap(),
+        fs::read_to_string(combined_out.join("report.json")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(merged_out.join("report.md")).unwrap(),
+        fs::read_to_string(combined_out.join("report.md")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(merged_out.join("failures/v/completeness.txt")).unwrap(),
+        fs::read_to_string(combined_out.join("failures/v/completeness.txt")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(merged_out.join("failures/inv/compliance.txt")).unwrap(),
+        fs::read_to_string(combined_out.join("failures/inv/compliance.txt")).unwrap()
+    );
+
+    let combined_loaded = conformance::load_report_json(&combined_out.join("report.json")).unwrap();
+    let merged_loaded = conformance::load_report_json(&merged_out.join("report.json")).unwrap();
+    assert_eq!(
+        conformance::format_summary_table(&merged_loaded),
+        conformance::format_summary_table(&combined_loaded)
+    );
+}
+
+#[test]
+fn parse_report_json_preserves_critical_findings_and_rejects_invalid_inputs() {
+    let report = conformance::Report {
+        sources: vec![
+            conformance::SourceReport {
+                id: "s1".to_string(),
+                dir: "/tmp/s1".into(),
+                kind: Kind::Valid,
+                level: syntax::LanguageLevel::new(syntax::Release::JAVA_17, true),
+                skipped: None,
+                results: vec![
+                    conformance::FileResult {
+                        path: "Clean.java".to_string(),
+                        outcome: Outcome::Clean,
+                    },
+                    conformance::FileResult {
+                        path: "Panic.java".to_string(),
+                        outcome: Outcome::Panicked("boom".to_string()),
+                    },
+                    conformance::FileResult {
+                        path: "Hang.java".to_string(),
+                        outcome: Outcome::TimedOut,
+                    },
+                    conformance::FileResult {
+                        path: "Lossy.java".to_string(),
+                        outcome: Outcome::RoundtripFailed,
+                    },
+                    conformance::FileResult {
+                        path: "Gap.java".to_string(),
+                        outcome: Outcome::Errors {
+                            count: 2,
+                            first: vec!["1:1 err".to_string()],
+                        },
+                    },
+                    conformance::FileResult {
+                        path: "Known.java".to_string(),
+                        outcome: Outcome::Errors {
+                            count: 1,
+                            first: vec!["1:1 known".to_string()],
+                        },
+                    },
+                ],
+                extra_conforming: 0,
+                skipped_files: vec![("Bin.java".to_string(), "not valid UTF-8".to_string())],
+                known: vec![KnownDivergence {
+                    source: Some("s1".to_string()),
+                    path: "Known.java".to_string(),
+                    reason: "known issue".to_string(),
+                }],
+            },
+            conformance::SourceReport {
+                id: "s2".to_string(),
+                dir: "/tmp/s2".into(),
+                kind: Kind::Invalid,
+                level: syntax::LanguageLevel::new(syntax::Release::JAVA_8, false),
+                skipped: None,
+                results: vec![
+                    conformance::FileResult {
+                        path: "Rejected.java".to_string(),
+                        outcome: Outcome::Errors {
+                            count: 1,
+                            first: vec!["1:1 err".to_string()],
+                        },
+                    },
+                    conformance::FileResult {
+                        path: "KnownInv.java".to_string(),
+                        outcome: Outcome::Clean,
+                    },
+                ],
+                extra_conforming: 0,
+                skipped_files: Vec::new(),
+                known: vec![KnownDivergence {
+                    source: Some("s2".to_string()),
+                    path: "KnownInv.java".to_string(),
+                    reason: "known invalid".to_string(),
+                }],
+            },
+        ],
+    };
+
+    let orig_out = scratch("roundtrip-orig");
+    conformance::write_report(&report, &orig_out).unwrap();
+
+    let loaded = conformance::load_report_json(&orig_out.join("report.json")).unwrap();
+    let loaded_out = scratch("roundtrip-loaded");
+    conformance::write_report(&loaded, &loaded_out).unwrap();
+
+    assert_eq!(
+        fs::read_to_string(loaded_out.join("report.json")).unwrap(),
+        fs::read_to_string(orig_out.join("report.json")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(loaded_out.join("report.md")).unwrap(),
+        fs::read_to_string(orig_out.join("report.md")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(loaded_out.join("failures/s1/critical.txt")).unwrap(),
+        fs::read_to_string(orig_out.join("failures/s1/critical.txt")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(loaded_out.join("failures/s1/completeness.txt")).unwrap(),
+        fs::read_to_string(orig_out.join("failures/s1/completeness.txt")).unwrap()
+    );
+    assert_eq!(
+        conformance::format_summary_table(&loaded),
+        conformance::format_summary_table(&report)
+    );
+
+    assert!(conformance::parse_report_json(r#"{"schema": 99, "sources": []}"#).is_err());
+    assert!(
+        conformance::parse_report_json(
+            r#"{"schema": 1, "sources": [{"id":"x","kind":"valid","files":5,"conforming":1}]}"#
+        )
+        .is_err()
+    );
+
+    let bad_merge_out = scratch("bad-merge-out");
+    assert_eq!(
+        cli::run(args(&[
+            "conformance",
+            "--merge",
+            orig_out.join("does-not-exist.json").to_str().unwrap(),
+            "--out",
+            bad_merge_out.to_str().unwrap(),
+        ])),
+        1
+    );
 }

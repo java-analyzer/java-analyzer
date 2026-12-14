@@ -19,14 +19,34 @@ description = "Run parser conformance checks against pinned library corpora via 
 run = "dagger call conformance --jdk-spec=none export --path=target/conformance"
 
 [tasks.conformance-jdk]
-description = "Run parser conformance against pinned corpora + OpenJDK (latest|lts|<N>|<tag>) via Dagger"
+description = "Run parser conformance against pinned corpora + OpenJDK (all|lts|latest|none|8,17,21..27) via Dagger"
 usage = '''
-arg "[jdk_spec]" help="OpenJDK release spec: latest, lts, <N>, or <tag>" default="latest"
+arg "[jdk_spec]" help="OpenJDK release spec: all, lts, latest, none, or comma/range subsets like 8,17,21..27" default="latest"
+flag "--preview-variants <mode>" help="Preview jtreg variant mode: auto, all, or none" default="auto" {
+  choices "auto" "all" "none"
+}
 '''
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-dagger call conformance --jdk-spec="${usage_jdk_spec:-latest}" export --path=target/conformance
+dagger call conformance \
+  --jdk-spec="${usage_jdk_spec:-latest}" \
+  --preview-variants="${usage_preview_variants:-auto}" \
+  export --path=target/conformance
+'''
+
+[tasks.conformance-experimental]
+description = "Run experimental/upcoming-preview parser conformance (jdk-head, valhalla) via Dagger"
+usage = '''
+arg "[targets]" help="Experimental target IDs: all, jdk-head, valhalla (comma-separated)" default="all"
+flag "--out <dir>" help="Output directory for experimental conformance artifacts" default="target/conformance-experimental"
+'''
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+dagger call conformance-experimental \
+  --targets="${usage_targets:-all}" \
+  export --path="${usage_out:-target/conformance-experimental}"
 '''
 
 [tasks.diag-conformance]
@@ -66,6 +86,10 @@ usage = '''
 flag "--out <path>" help="Output Markdown path" default="target/conformance/CONFORMANCE.md"
 flag "--update-if-changed" help="Only overwrite --out when substantive conformance metrics changed"
 flag "--strict" help="Exit 1 if clippy/tests failed or any unexpected findings exist"
+flag "--jdk-spec <spec>" help="OpenJDK release spec: all, lts, latest, none, or comma/range subsets like 8,17,21..27" default="all"
+flag "--preview-variants <mode>" help="Preview jtreg variant mode: auto, all, or none" default="auto" {
+  choices "auto" "all" "none"
+}
 '''
 run = '''
 #!/usr/bin/env bash
@@ -79,7 +103,11 @@ elif command -v git >/dev/null 2>&1; then
 fi
 [ -n "$rev" ] || rev="unknown"
 
-args=(--revision="$rev")
+args=(
+  --revision="$rev"
+  --jdk-spec="${usage_jdk_spec:-all}"
+  --preview-variants="${usage_preview_variants:-auto}"
+)
 if [ "${usage_strict:-false}" = "true" ]; then
   args+=(--strict)
 fi

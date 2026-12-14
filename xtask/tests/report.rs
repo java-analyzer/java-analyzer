@@ -282,6 +282,7 @@ fn parses_conformance_json_clean_divergences_gaps_and_critical() {
       "id": "jdk-27-ga",
       "dir": "target/conformance/jdk/jdk-27-ga",
       "kind": "valid",
+      "level": "Java 27",
       "skipped": null,
       "files": 100,
       "conforming": 93,
@@ -299,22 +300,51 @@ fn parses_conformance_json_clean_divergences_gaps_and_critical() {
         { "path": "CollationData_zh_TW.java", "reason": "Exceeds MAX_CHAIN" }
       ],
       "skippedFiles": []
+    },
+    {
+      "id": "jdk-21-preview",
+      "dir": "target/conformance/jdk/jdk-21-preview",
+      "kind": "valid",
+      "level": "Java 21 (preview)",
+      "skipped": null,
+      "files": 10,
+      "conforming": 10,
+      "critical": [],
+      "gaps": [],
+      "knownDivergences": [],
+      "skippedFiles": []
     }
   ]
 }"#;
 
     let summary = report::parse_conformance_json(json).unwrap();
-    assert_eq!(summary.sources.len(), 2);
-    assert_eq!(summary.total_files, 349);
-    assert_eq!(summary.total_conforming, 342);
+    assert_eq!(summary.sources.len(), 3);
+    assert_eq!(summary.total_files, 359);
+    assert_eq!(summary.total_conforming, 352);
     assert_eq!(summary.total_critical, 1);
     assert_eq!(summary.total_gaps, 1);
     assert_eq!(summary.total_known_divergences, 5);
+    assert_eq!(summary.sources[0].level, None);
+    assert_eq!(summary.sources[1].level.as_deref(), Some("Java 27"));
+    assert_eq!(
+        summary.sources[2].level.as_deref(),
+        Some("Java 21 (preview)")
+    );
 
     let md = report::render_conformance_section(Path::new("report.json"), Some(&summary));
-    assert!(md.contains("| `commons-lang` | valid | 249 | 249 | 100.0% | 0 | Clean |"));
+    assert!(
+        md.contains("| `commons-lang` | - | valid | 249 | 249 | 100.0% | 0 | Clean |"),
+        "{md}"
+    );
     // Effective conforming rate for jdk-27-ga excludes 5 known divergences: 93 / 95 = 97.9%*
-    assert!(md.contains("| `jdk-27-ga` | valid | 100 | 93 | 97.9%* | 1 | 1 critical, 1 unexpected gap(s), 5 expected exclusion(s) |"), "{md}");
+    assert!(
+        md.contains("| `jdk-27-ga` | Java 27 | valid | 100 | 93 | 97.9%* | 1 | 1 critical, 1 unexpected gap(s), 5 expected exclusion(s) |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| `jdk-21-preview` | Java 21 (preview) | valid | 10 | 10 | 100.0% | 0 | Clean |"),
+        "{md}"
+    );
     assert!(md.contains("Crash.java"));
     assert!(md.contains("MissingFeature.java"));
     assert!(md.contains("IBM33722.java"));
@@ -903,10 +933,10 @@ Verified with `cargo clippy --workspace --all-targets -- -D warnings` (pass — 
 
 Executed across 1 corpus (**10 Java files**, **10 conforming**).
 
-| Corpus | Kind | Files | Conforming | Rate | Critical | Notes |
-|---|---|---:|---:|---:|---:|---|
-| `commons-lang` | valid | 10 | 10 | 100.0% | 0 | Clean |
-| **Total** | | **10** | **10** | **100.0%** | **0** | **0 unexpected gaps** |
+| Corpus | Level | Kind | Files | Conforming | Rate | Critical | Notes |
+|---|---|---|---:|---:|---:|---:|---|
+| `commons-lang` | - | valid | 10 | 10 | 100.0% | 0 | Clean |
+| **Total** | | | **10** | **10** | **100.0%** | **0** | **0 unexpected gaps** |
 
 ---
 

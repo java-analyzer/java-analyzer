@@ -372,6 +372,8 @@ struct RawConformanceSource {
     id: String,
     kind: String,
     #[serde(default)]
+    level: Option<String>,
+    #[serde(default)]
     skipped: Option<String>,
     #[serde(default)]
     files: usize,
@@ -432,6 +434,7 @@ pub struct ConformanceKnownDivergence {
 pub struct ConformanceSourceSummary {
     pub id: String,
     pub kind: String,
+    pub level: Option<String>,
     pub skipped: Option<String>,
     pub files: usize,
     pub conforming: usize,
@@ -479,6 +482,7 @@ pub fn parse_conformance_json(json_text: &str) -> Result<ConformanceSummary, Str
         sources.push(ConformanceSourceSummary {
             id: s.id,
             kind: s.kind,
+            level: s.level,
             skipped: s.skipped,
             files: s.files,
             conforming: s.conforming,
@@ -1001,8 +1005,8 @@ pub fn render_conformance_section(path: &Path, summary: Option<&ConformanceSumma
         format_count(c.total_conforming),
     ));
 
-    out.push_str("| Corpus | Kind | Files | Conforming | Rate | Critical | Notes |\n");
-    out.push_str("|---|---|---:|---:|---:|---:|---|\n");
+    out.push_str("| Corpus | Level | Kind | Files | Conforming | Rate | Critical | Notes |\n");
+    out.push_str("|---|---|---|---:|---:|---:|---:|---|\n");
 
     for s in &c.sources {
         let (rate, notes) = if let Some(reason) = &s.skipped {
@@ -1031,8 +1035,9 @@ pub fn render_conformance_section(path: &Path, summary: Option<&ConformanceSumma
         };
 
         out.push_str(&format!(
-            "| `{}` | {} | {} | {} | {} | {} | {} |\n",
+            "| `{}` | {} | {} | {} | {} | {} | {} | {} |\n",
             s.id,
+            s.level.as_deref().unwrap_or("-"),
             s.kind,
             format_count(s.files),
             format_count(s.conforming),
@@ -1057,7 +1062,7 @@ pub fn render_conformance_section(path: &Path, summary: Option<&ConformanceSumma
         )
     };
     out.push_str(&format!(
-        "| **Total** | | **{}** | **{}** | **{}** | **{}** | {} |\n",
+        "| **Total** | | | **{}** | **{}** | **{}** | **{}** | {} |\n",
         format_count(c.total_files),
         format_count(c.total_conforming),
         total_rate,
