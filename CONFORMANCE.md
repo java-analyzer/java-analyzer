@@ -1,8 +1,8 @@
 # Java Analyzer Conformance & Verification Report
 
-**Date:** 2026-11-30  
-**Workspace Revision:** `0799831ea598d14eb46be3c225328a4dcdb2da79`  
-**Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **35,096 Java files**.
+**Date:** 2026-12-14  
+**Workspace Revision:** `95a07062b0acfc736122c8c2dba37ecae3867cf1`  
+**Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **317,011 Java files**.
 
 ---
 
@@ -12,8 +12,8 @@ Verified with `cargo clippy --workspace --all-targets -- -D warnings` (pass — 
 
 | Crate | Test Suite | Passed | Failed | Ignored |
 |---|---|---:|---:|---:|
-| `hir` | Unit tests (src/lib.rs) | 92 | 0 | 0 |
-| `ide` | Unit tests (src/lib.rs) | 52 | 0 | 0 |
+| `hir` | Unit tests (src/lib.rs) | 100 | 0 | 0 |
+| `ide` | Unit tests (src/lib.rs) | 53 | 0 | 0 |
 | `java-analyzer` | Unit tests (src/lib.rs) | 69 | 0 | 0 |
 | `java-analyzer` | `cli` | 4 | 0 | 0 |
 | `java-analyzer` | `lsp_classpath` | 1 | 0 | 0 |
@@ -33,55 +33,123 @@ Verified with `cargo clippy --workspace --all-targets -- -D warnings` (pass — 
 | `syntax` | `parser_robustness` | 7 | 0 | 0 |
 | `xtask` | `bench` | 11 | 0 | 0 |
 | `xtask` | `cli` | 7 | 0 | 0 |
-| `xtask` | `conformance` | 19 | 0 | 0 |
+| `xtask` | `conformance` | 24 | 0 | 0 |
 | `xtask` | `diag_conformance` | 6 | 0 | 0 |
 | `xtask` | `release` | 5 | 0 | 0 |
 | `xtask` | `report` | 12 | 0 | 0 |
-| **Total** | | **341** | **0** | **0** |
+| **Total** | | **355** | **0** | **0** |
 
 ---
 
 ## 2. Parser Conformance Corpus (`mise run conformance-jdk`)
 
-Executed across 5 corpora (**15,035 Java files**, **15,030 conforming**).
+Executed across 40 corpora (**296,929 Java files**, **296,891 conforming**).
 
-| Corpus | Kind | Files | Conforming | Rate | Critical | Notes |
-|---|---|---:|---:|---:|---:|---|
-| `commons-lang` | valid | 249 | 249 | 100.0% | 0 | Clean |
-| `google-java-format` | valid | 48 | 48 | 100.0% | 0 | Clean |
-| `guava` | valid | 630 | 630 | 100.0% | 0 | Clean |
-| `jackson-core` | valid | 135 | 135 | 100.0% | 0 | Clean |
-| `jdk-27-ga` | valid | 13,973 | 13,968 | 100.0%* | 0 | 5 expected exclusion(s) |
-| **Total** | | **15,035** | **15,030** | **100.0%*** | **0** | **0 unexpected gaps** |
+| Corpus | Level | Kind | Files | Conforming | Rate | Critical | Notes |
+|---|---|---|---:|---:|---:|---:|---|
+| `commons-lang` | Java 27 | valid | 249 | 249 | 100.0% | 0 | Clean |
+| `google-java-format` | Java 27 | valid | 48 | 48 | 100.0% | 0 | Clean |
+| `guava` | Java 27 | valid | 630 | 630 | 100.0% | 0 | Clean |
+| `jackson-core` | Java 27 | valid | 135 | 135 | 100.0% | 0 | Clean |
+| `jdk-8` | Java 8 | valid | 8,808 | 8,808 | 100.0% | 0 | Clean |
+| `jdk-9` | Java 9 | valid | 10,062 | 10,062 | 100.0% | 0 | Clean |
+| `jdk-10` | Java 10 | valid | 20,649 | 20,649 | 100.0% | 0 | Clean |
+| `jdk-11` | Java 11 | valid | 16,940 | 16,939 | 100.0%* | 0 | 1 expected exclusion(s) |
+| `jdk-12` | Java 12 | valid | 17,127 | 17,127 | 100.0% | 0 | Clean |
+| `jdk-12-preview` | Java 12 (preview) | valid | 15 | 6 | 100.0%* | 0 | 9 expected exclusion(s) |
+| `jdk-13` | Java 13 | valid | 17,153 | 17,153 | 100.0% | 0 | Clean |
+| `jdk-13-preview` | Java 13 (preview) | valid | 20 | 20 | 100.0% | 0 | Clean |
+| `jdk-14` | Java 14 | valid | 17,324 | 17,324 | 100.0% | 0 | Clean |
+| `jdk-14-preview` | Java 14 (preview) | valid | 27 | 27 | 100.0% | 0 | Clean |
+| `jdk-15` | Java 15 | valid | 16,445 | 16,445 | 100.0% | 0 | Clean |
+| `jdk-15-preview` | Java 15 (preview) | valid | 36 | 36 | 100.0% | 0 | Clean |
+| `jdk-16` | Java 16 | valid | 16,576 | 16,576 | 100.0% | 0 | Clean |
+| `jdk-16-preview` | Java 16 (preview) | valid | 18 | 18 | 100.0% | 0 | Clean |
+| `jdk-17` | Java 17 | valid | 13,754 | 13,754 | 100.0% | 0 | Clean |
+| `jdk-17-preview` | Java 17 (preview) | valid | 13 | 7 | 100.0%* | 0 | 6 expected exclusion(s) |
+| `jdk-18` | Java 18 | valid | 13,778 | 13,778 | 100.0% | 0 | Clean |
+| `jdk-18-preview` | Java 18 (preview) | valid | 13 | 7 | 100.0%* | 0 | 6 expected exclusion(s) |
+| `jdk-19` | Java 19 | valid | 13,891 | 13,891 | 100.0% | 0 | Clean |
+| `jdk-19-preview` | Java 19 (preview) | valid | 21 | 17 | 100.0%* | 0 | 4 expected exclusion(s) |
+| `jdk-20` | Java 20 | valid | 13,840 | 13,840 | 100.0% | 0 | Clean |
+| `jdk-20-preview` | Java 20 (preview) | valid | 30 | 22 | 100.0%* | 0 | 8 expected exclusion(s) |
+| `jdk-21` | Java 21 | valid | 14,207 | 14,207 | 100.0% | 0 | Clean |
+| `jdk-21-preview` | Java 21 (preview) | valid | 10 | 9 | 100.0%* | 0 | 1 expected exclusion(s) |
+| `jdk-22` | Java 22 | valid | 14,195 | 14,195 | 100.0% | 0 | Clean |
+| `jdk-22-preview` | Java 22 (preview) | valid | 241 | 239 | 100.0%* | 0 | 2 expected exclusion(s) |
+| `jdk-23` | Java 23 | valid | 14,089 | 14,089 | 100.0% | 0 | Clean |
+| `jdk-23-preview` | Java 23 (preview) | valid | 258 | 257 | 100.0%* | 0 | 1 expected exclusion(s) |
+| `jdk-24` | Java 24 | valid | 14,094 | 14,094 | 100.0% | 0 | Clean |
+| `jdk-24-preview` | Java 24 (preview) | valid | 39 | 39 | 100.0% | 0 | Clean |
+| `jdk-25` | Java 25 | valid | 13,957 | 13,957 | 100.0% | 0 | Clean |
+| `jdk-25-preview` | Java 25 (preview) | valid | 21 | 21 | 100.0% | 0 | Clean |
+| `jdk-26` | Java 26 | valid | 14,201 | 14,201 | 100.0% | 0 | Clean |
+| `jdk-26-preview` | Java 26 (preview) | valid | 20 | 20 | 100.0% | 0 | Clean |
+| `jdk-27` | Java 27 | valid | 13,973 | 13,973 | 100.0% | 0 | Clean |
+| `jdk-27-preview` | Java 27 (preview) | valid | 22 | 22 | 100.0% | 0 | Clean |
+| **Total** | | | **296,929** | **296,891** | **100.0%*** | **0** | **0 unexpected gaps** |
 
 \* Excluding documented entries in `xtask/conformance/known-divergences.toml`:
-- `jdk-27-ga` / `jdk.charsets/share/classes/sun/nio/cs/ext/IBM33722.java`: Generated string concatenation chain exceeds the 1024-link MAX_CHAIN robustness limit (Spec 0002).
-- `jdk-27-ga` / `jdk.localedata/share/classes/sun/text/resources/ext/CollationData_ja.java`: Generated string concatenation chain exceeds the 1024-link MAX_CHAIN robustness limit (Spec 0002).
-- `jdk-27-ga` / `jdk.localedata/share/classes/sun/text/resources/ext/CollationData_ko.java`: Generated string concatenation chain exceeds the 1024-link MAX_CHAIN robustness limit (Spec 0002).
-- `jdk-27-ga` / `jdk.localedata/share/classes/sun/text/resources/ext/CollationData_zh.java`: Generated string concatenation chain exceeds the 1024-link MAX_CHAIN robustness limit (Spec 0002).
-- `jdk-27-ga` / `jdk.localedata/share/classes/sun/text/resources/ext/CollationData_zh_TW.java`: Generated string concatenation chain exceeds the 1024-link MAX_CHAIN robustness limit (Spec 0002).
+- `jdk-11` / `java.base/share/classes/module-info.java`: OpenJDK 11 build-time GenModuleInfoSource template omits trailing ';' on two qualified exports (lines 307 and 309) prior to build preprocessing; fixed upstream in JDK 12.
+- `jdk-12-preview` / `switchexpr/DefiniteAssignment1.java`: Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield').
+- `jdk-12-preview` / `switchexpr/ExpressionSwitchBreaks1.java`: Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield').
+- `jdk-12-preview` / `switchexpr/ExpressionSwitchBugs.java`: Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield').
+- `jdk-12-preview` / `switchexpr/ExpressionSwitchDA.java`: Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield').
+- `jdk-12-preview` / `switchexpr/ExpressionSwitchEmbedding.java`: Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield').
+- `jdk-12-preview` / `switchexpr/ExpressionSwitchFallThrough1.java`: Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield').
+- `jdk-12-preview` / `switchexpr/ExpressionSwitchInExpressionSwitch.java`: Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield').
+- `jdk-12-preview` / `switchexpr/SwitchExpressionIsNotAConstant.java`: Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield').
+- `jdk-12-preview` / `switchexpr/TryCatch.java`: Uses JEP 325 1st-preview value-break ('break <expr>;') in switch expressions, superseded and removed in Java 13 (JEP 354 'yield').
+- `jdk-17-preview` / `patterns/EnumTypeChanges.java`: Uses JEP 406 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441).
+- `jdk-17-preview` / `patterns/Guards.java`: Uses JEP 406 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441).
+- `jdk-17-preview` / `patterns/Parenthesized.java`: Uses JEP 406 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-17-preview` / `patterns/RawTypeBindingWarning.java`: Uses JEP 406 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-17-preview` / `patterns/SimpleAndGuardPattern.java`: Uses JEP 406 '&&' pattern guards, superseded by 'when' in Java 19 (JEP 427).
+- `jdk-17-preview` / `patterns/Switches.java`: Uses JEP 406 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441).
+- `jdk-18-preview` / `patterns/EnumTypeChanges.java`: Uses JEP 420 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441).
+- `jdk-18-preview` / `patterns/Guards.java`: Uses JEP 420 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441).
+- `jdk-18-preview` / `patterns/Parenthesized.java`: Uses JEP 420 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-18-preview` / `patterns/RawTypeBindingWarning.java`: Uses JEP 420 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-18-preview` / `patterns/SimpleAndGuardPattern.java`: Uses JEP 420 '&&' pattern guards, superseded by 'when' in Java 19 (JEP 427).
+- `jdk-18-preview` / `patterns/Switches.java`: Uses JEP 420 '&&' pattern guards (superseded by 'when' in Java 19 JEP 427) and parenthesized patterns '(Pattern)' (removed in Java 21 JEP 441).
+- `jdk-19-preview` / `patterns/Guards.java`: Uses JEP 427 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-19-preview` / `patterns/Parenthesized.java`: Uses JEP 427 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-19-preview` / `patterns/RawTypeBindingWarning.java`: Uses JEP 427 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-19-preview` / `patterns/Switches.java`: Uses JEP 427 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-20-preview` / `T8290379.java`: Uses JEP 433 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-20-preview` / `patterns/DeconstructionDesugaring.java`: Uses JEP 432 enhanced-for record deconstruction patterns, removed in Java 21 (JEP 440).
+- `jdk-20-preview` / `patterns/ForEachPatterns.java`: Uses JEP 432 enhanced-for record deconstruction patterns, removed in Java 21 (JEP 440).
+- `jdk-20-preview` / `patterns/ForEachTestAllAnalyzers.java`: Uses JEP 432 enhanced-for record deconstruction patterns, removed in Java 21 (JEP 440).
+- `jdk-20-preview` / `patterns/GenericRecordDeconstructionPattern.java`: Uses JEP 432 enhanced-for record deconstruction patterns, removed in Java 21 (JEP 440).
+- `jdk-20-preview` / `patterns/Guards.java`: Uses JEP 433 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-20-preview` / `patterns/Parenthesized.java`: Uses JEP 433 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-20-preview` / `patterns/RawTypeBindingWarning.java`: Uses JEP 433 parenthesized patterns '(Pattern)', removed in Java 21 (JEP 441).
+- `jdk-21-preview` / `template/T8312814.java`: Uses JEP 430 String Templates (STR processor template literals), withdrawn in Java 23.
+- `jdk-22-preview` / `MethodParameters/UncommonParamNames.java`: Uses \\uXXXX Unicode escapes inside parameter identifiers (deferred in Spec 0002 Decision 1).
+- `jdk-22-preview` / `template/T8312814.java`: Uses JEP 459 String Templates (STR processor template literals), withdrawn in Java 23.
+- `jdk-23-preview` / `MethodParameters/UncommonParamNames.java`: Uses \\uXXXX Unicode escapes inside parameter identifiers (deferred in Spec 0002 Decision 1).
 
 ---
 
 ## 3. Workspace Structure & Indexing Corpus (`mise run workspace-corpus`)
 
-Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,061 Java files**, **32,000 indexed types**, **0 conflicts**, **29,314 ms** total).
+Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,082 Java files**, **32,318 indexed types**, **0 conflicts**, **16,643 ms** total).
 
 | Repository | Build | Release | Modules | Files | Types | Parse Errors | Pkg Mismatches | Conflicts | Time (ms) |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| `commons-lang` | maven | Java 8 | 1 | 647 | 1,221 | 0 | 0 | 0 | 2,506 |
-| `gson` | maven | Java 8 | 7 | 270 | 747 | 2 | 0 | 0 | 941 |
-| `junit-framework` | gradle | Java 27 | 37 | 1,814 | 3,910 | 0 | 1 | 0 | 2,596 |
-| `ant-ivy` | ant | Java 8 | 17 | 667 | 865 | 0 | 0 | 0 | 1,619 |
-| `ant` | ant | Java 8 | 12 | 1,338 | 1,820 | 1 | 0 | 0 | 2,772 |
-| `tomcat` | ant | Java 25 | 8 | 3,300 | 5,875 | 0 | 0 | 0 | 4,665 |
-| `bach` | none | Java 27 | 4 | 27 | 32 | 0 | 0 | 0 | 109 |
-| `jbang-catalog` | none | Java 27 | 3 | 14 | 24 | 0 | 0 | 0 | 96 |
-| `checkstyle` | maven | Java 21 | 1 | 3,706 | 5,731 | 0 | 5 | 0 | 2,764 |
-| `jackson-core` | maven | Java 27 | 2 | 474 | 638 | 0 | 0 | 0 | 1,530 |
-| `error-prone` | maven | Java 27 | 8 | 2,111 | 2,895 | 0 | 120 | 0 | 3,104 |
-| `jfx` | gradle | Java 27 | 59 | 5,693 | 8,242 | 0 | 1 | 0 | 6,612 |
-| **Total** | | | **159** | **20,061** | **32,000** | **3** | **127** | **0** | **29,314** |
+| `commons-lang` | maven | Java 8 | 1 | 666 | 1,343 | 0 | 0 | 0 | 1,075 |
+| `gson` | maven | Java 8 | 7 | 271 | 748 | 2 | 0 | 0 | 392 |
+| `junit-framework` | gradle | Java 27 | 37 | 1,816 | 3,969 | 0 | 1 | 0 | 952 |
+| `ant-ivy` | ant | Java 8 | 17 | 667 | 865 | 0 | 0 | 0 | 812 |
+| `ant` | ant | Java 8 | 12 | 1,338 | 1,820 | 1 | 0 | 0 | 1,246 |
+| `tomcat` | ant | Java 25 | 8 | 3,313 | 5,991 | 0 | 0 | 0 | 2,772 |
+| `bach` | none | Java 27 | 4 | 27 | 32 | 0 | 0 | 0 | 27 |
+| `jbang-catalog` | none | Java 27 | 3 | 14 | 24 | 0 | 0 | 0 | 26 |
+| `checkstyle` | maven | Java 21 | 1 | 3,713 | 5,739 | 0 | 5 | 0 | 1,894 |
+| `jackson-core` | maven | Java 27 | 2 | 415 | 568 | 0 | 0 | 0 | 450 |
+| `error-prone` | maven | Java 27 | 8 | 2,117 | 2,928 | 0 | 120 | 0 | 1,558 |
+| `jfx` | gradle | Java 27 | 59 | 5,725 | 8,291 | 0 | 1 | 0 | 5,439 |
+| **Total** | | | **159** | **20,082** | **32,318** | **3** | **127** | **0** | **16,643** |
 
 ### Unexpected Findings
 
