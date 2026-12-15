@@ -34,16 +34,38 @@ export const WORKSPACE_IGNORE = [
  * Preserves `CONFORMANCE.md` so `conformanceReport` can compare against the
  * currently tracked report via `xtask report --update-if-changed`.
  */
-export const REPORT_WORKSPACE_IGNORE = WORKSPACE_IGNORE.filter(
-  (pattern) => pattern !== "CONFORMANCE.md",
-)
+export const REPORT_WORKSPACE_IGNORE = [
+  "target",
+  ".jj",
+  ".git",
+  ".dagger",
+  ".github",
+  "docs",
+  "BENCHMARKS.md",
+  "editors/vscode/node_modules",
+  "editors/vscode/out",
+  "editors/vscode/*.vsix",
+  "editors/zed/target",
+  "**/.DS_Store",
+]
 
 /**
  * Preserves `.git` so `git-cliff` can inspect tags and commit history.
  */
-export const GIT_WORKSPACE_IGNORE = WORKSPACE_IGNORE.filter(
-  (pattern) => pattern !== ".git",
-)
+export const GIT_WORKSPACE_IGNORE = [
+  "target",
+  ".jj",
+  ".dagger",
+  ".github",
+  "docs",
+  "CONFORMANCE.md",
+  "BENCHMARKS.md",
+  "editors/vscode/node_modules",
+  "editors/vscode/out",
+  "editors/vscode/*.vsix",
+  "editors/zed/target",
+  "**/.DS_Store",
+]
 
 export interface PinnedCorpus {
   readonly id: string

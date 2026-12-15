@@ -293,3 +293,31 @@ export function assembleConformanceReport(input: AssembleReportInput): Directory
     .withFile("diagnostics.json", input.diagnosticsFile)
     .withDirectory("workspace-corpus", input.workspaceCorpusDir)
 }
+
+export function syncMarkdownReport(
+  xtaskBin: File,
+  candidate: File,
+  existing?: File,
+): File {
+  let container = dag
+    .container()
+    .from(IMAGES.debianSlim)
+    .withFile("/usr/local/bin/xtask", xtaskBin)
+    .withMountedFile("/in/candidate.md", candidate)
+
+  if (existing) {
+    container = container.withFile("/out/CONFORMANCE.md", existing)
+  }
+
+  return container
+    .withExec([
+      "/usr/local/bin/xtask",
+      "report",
+      "--from-markdown",
+      "/in/candidate.md",
+      "--out",
+      "/out/CONFORMANCE.md",
+      "--update-if-changed",
+    ])
+    .file("/out/CONFORMANCE.md")
+}

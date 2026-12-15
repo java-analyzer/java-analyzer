@@ -16,6 +16,7 @@ import {
   runDiagConformance,
   runExperimentalConformance,
   runParserConformance,
+  syncMarkdownReport,
 } from "./conformance.js"
 import {
   GIT_WORKSPACE_IGNORE,
@@ -196,6 +197,22 @@ export class JavaAnalyzer {
       revision,
       strict,
     })
+  }
+
+  /**
+   * Compare a pre-rendered candidate `CONFORMANCE.md` against an existing baseline `CONFORMANCE.md`
+   * via `xtask report --from-markdown --update-if-changed`, preserving `existing` when only date,
+   * revision, or millisecond timings differ.
+   */
+  @func()
+  async syncConformanceReport(
+    @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
+    source: Directory,
+    candidate: File,
+    existing?: File,
+  ): Promise<File> {
+    const bins = await buildReleaseBins(source)
+    return syncMarkdownReport(bins.xtask, candidate, existing)
   }
 
   /**

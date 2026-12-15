@@ -54,6 +54,9 @@ pub struct ReportArgs {
     /// Output Markdown path
     #[usage(long, value_name = "PATH", default = "target/conformance/CONFORMANCE.md")]
     pub out: PathBuf,
+    /// Pre-rendered candidate Markdown report to use instead of assembling from JSON/test inputs
+    #[usage(long, value_name = "PATH")]
+    pub from_markdown: Option<PathBuf>,
     /// Only overwrite `--out` when substantive conformance metrics changed (ignoring date, revision, and timings)
     #[usage(long)]
     pub update_if_changed: bool,
@@ -74,6 +77,7 @@ impl Default for ReportArgs {
             revision: None,
             date: None,
             out: PathBuf::from("target/conformance/CONFORMANCE.md"),
+            from_markdown: None,
             update_if_changed: false,
             strict: false,
         }
@@ -1339,12 +1343,29 @@ pub fn generate(args: &ReportArgs) -> Result<UnifiedReport, String> {
 }
 
 pub fn run(args: &ReportArgs) -> i32 {
-    let report = match generate(args) {
-        Ok(report) => report,
-        Err(err) => {
-            eprintln!("error: {err}");
+    let (markdown, strict_failed) = if let Some(candidate_path) = &args.from_markdown {
+        if args.strict {
+            eprintln!("error: --strict cannot be combined with --from-markdown");
             return 1;
         }
+        let markdown = match fs::read_to_string(candidate_path) {
+            Ok(text) => text,
+            Err(err) => {
+                eprintln!("error: cannot read {}: {err}", candidate_path.display());
+                return 1;
+            }
+        };
+        (markdown, false)
+    } else {
+        let report = match generate(args) {
+            Ok(report) => report,
+            Err(err) => {
+                eprintln!("error: {err}");
+                return 1;
+            }
+        };
+        let strict_failed = args.strict && report.strict_failed();
+        (report.render_markdown(), strict_failed)
     };
 
     if let Some(parent) = args.out.parent()
@@ -1358,7 +1379,6 @@ pub fn run(args: &ReportArgs) -> i32 {
         return 1;
     }
 
-    let markdown = report.render_markdown();
     let should_write = if args.update_if_changed && args.out.is_file() {
         match fs::read_to_string(&args.out) {
             Ok(existing) => has_substantive_changes(&existing, &markdown),
@@ -1381,7 +1401,7 @@ pub fn run(args: &ReportArgs) -> i32 {
         );
     }
 
-    if args.strict && report.strict_failed() {
+    if strict_failed {
         eprintln!("error: strict verification failed");
         return 1;
     }

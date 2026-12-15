@@ -51,6 +51,8 @@ fn cli_parses_report_defaults_and_overrides() {
             assert_eq!(parsed.revision, None);
             assert_eq!(parsed.date, None);
             assert_eq!(parsed.out, Path::new("target/conformance/CONFORMANCE.md"));
+            assert_eq!(parsed.from_markdown, None);
+            assert!(!parsed.update_if_changed);
             assert!(!parsed.strict);
         }
         other => panic!("expected Report, got {other:?}"),
@@ -114,6 +116,30 @@ fn cli_parses_report_defaults_and_overrides() {
     ] {
         assert!(cli::parse_args(args(bad)).is_err(), "{bad:?}");
         assert_eq!(cli::run(args(bad)), 2, "{bad:?}");
+    }
+}
+
+#[test]
+fn cli_parses_from_markdown_and_update_if_changed() {
+    match cli::parse_args(args(&[
+        "report",
+        "--from-markdown",
+        "custom/CANDIDATE.md",
+        "--out",
+        "CONFORMANCE.md",
+        "--update-if-changed",
+    ]))
+    .unwrap()
+    {
+        Command::Report(parsed) => {
+            assert_eq!(
+                parsed.from_markdown,
+                Some(std::path::PathBuf::from("custom/CANDIDATE.md"))
+            );
+            assert_eq!(parsed.out, Path::new("CONFORMANCE.md"));
+            assert!(parsed.update_if_changed);
+        }
+        other => panic!("expected Report, got {other:?}"),
     }
 }
 
@@ -864,6 +890,7 @@ fn markdown_output_is_deterministic_and_matches_snapshot() {
         revision: Some("qtypxoky (eb01ba88, Spec 0017)".to_string()),
         date: Some("2026-11-22".to_string()),
         out: out1.clone(),
+        from_markdown: None,
         update_if_changed: false,
         strict: true,
     })
@@ -1173,4 +1200,132 @@ fn update_if_changed_ignores_date_revision_and_timings_but_writes_on_metric_chan
     assert!(updated_md.contains("**25 indexed types**"), "{updated_md}");
     assert!(updated_md.contains("**1,250 ms** total"), "{updated_md}");
     assert!(report::has_substantive_changes(&initial_md, &updated_md));
+}
+
+#[test]
+fn from_markdown_syncs_substantive_changes_and_rejects_strict() {
+    let dir = scratch("from-markdown");
+    let out = dir.join("CONFORMANCE.md");
+    let candidate_ephemeral_path = dir.join("candidate_ephemeral.md");
+    let candidate_substantive_path = dir.join("candidate_substantive.md");
+
+    let existing = "\
+# Java Analyzer Conformance & Verification Report
+
+**Date:** 2026-12-14  
+**Workspace Revision:** `95a0706`  
+**Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **24 Java files**.
+
+---
+
+## 1. Static Analysis & Workspace Test Suite
+
+Verified with `cargo clippy --workspace --all-targets -- -D warnings` (pass — 0 warnings) and `cargo test --workspace --all-targets`.
+
+| Crate | Test Suite | Passed | Failed | Ignored |
+|---|---|---:|---:|---:|
+| `syntax` | Unit tests (src/lib.rs) | 5 | 0 | 0 |
+| **Total** | | **5** | **0** | **0** |
+
+---
+
+## 2. Parser Conformance Corpus (`mise run conformance-jdk`)
+
+Executed across 1 corpus (**10 Java files**, **10 conforming**).
+
+| Corpus | Level | Kind | Files | Conforming | Rate | Critical | Notes |
+|---|---|---|---:|---:|---:|---:|---|
+| `commons-lang` | - | valid | 10 | 10 | 100.0% | 0 | Clean |
+| **Total** | | | **10** | **10** | **100.0%** | **0** | **0 unexpected gaps** |
+
+---
+
+## 3. Workspace Structure & Indexing Corpus (`mise run workspace-corpus`)
+
+Executed `java-analyzer inspect --json --show-errors` across 1 repository (**14 Java files**, **24 indexed types**, **0 conflicts**, **50 ms** total).
+
+| Repository | Build | Release | Modules | Files | Types | Parse Errors | Pkg Mismatches | Conflicts | Time (ms) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `demo` | none | Java 27 | 1 | 14 | 24 | 0 | 0 | 0 | 50 |
+| **Total** | | | **1** | **14** | **24** | **0** | **0** | **0** | **50** |
+
+### Unexpected Findings
+
+None.
+";
+
+    fs::write(&out, existing).unwrap();
+
+    // 1) Ephemeral-only differences (date, revision, timings) must not overwrite CONFORMANCE.md.
+    let candidate_ephemeral = existing
+        .replace("**Date:** 2026-12-14", "**Date:** 2026-12-15")
+        .replace("**Workspace Revision:** `95a0706`", "**Workspace Revision:** `f480981`")
+        .replace("**50 ms** total", "**1,250 ms** total")
+        .replace("| 50 |", "| 1,250 |")
+        .replace("| **50** |", "| **1,250** |");
+    fs::write(&candidate_ephemeral_path, &candidate_ephemeral).unwrap();
+
+    let code_ephemeral = cli::run(args(&[
+        "report",
+        "--from-markdown",
+        candidate_ephemeral_path.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--update-if-changed",
+    ]));
+    assert_eq!(code_ephemeral, 0);
+    assert_eq!(fs::read_to_string(&out).unwrap(), existing);
+
+    // 2) Substantive metric change (24 indexed types -> 25 indexed types) must overwrite CONFORMANCE.md.
+    let candidate_substantive = candidate_ephemeral
+        .replace("**24 indexed types**", "**25 indexed types**")
+        .replace("| 14 | 24 |", "| 14 | 25 |")
+        .replace("| **14** | **24** |", "| **14** | **25** |");
+    fs::write(&candidate_substantive_path, &candidate_substantive).unwrap();
+
+    let code_substantive = cli::run(args(&[
+        "report",
+        "--from-markdown",
+        candidate_substantive_path.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--update-if-changed",
+    ]));
+    assert_eq!(code_substantive, 0);
+    assert_eq!(fs::read_to_string(&out).unwrap(), candidate_substantive);
+
+    // 3) Non-existent --out path with --update-if-changed creates parent directories and writes candidate.
+    let nested_out = dir.join("nested/sub/CONFORMANCE.md");
+    let code_new = cli::run(args(&[
+        "report",
+        "--from-markdown",
+        candidate_substantive_path.to_str().unwrap(),
+        "--out",
+        nested_out.to_str().unwrap(),
+        "--update-if-changed",
+    ]));
+    assert_eq!(code_new, 0);
+    assert_eq!(fs::read_to_string(&nested_out).unwrap(), candidate_substantive);
+
+    // 4) --from-markdown combined with --strict must fail with exit code 1.
+    let code_strict = cli::run(args(&[
+        "report",
+        "--from-markdown",
+        candidate_substantive_path.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--strict",
+    ]));
+    assert_eq!(code_strict, 1);
+
+    // 5) Missing --from-markdown file must fail with exit code 1.
+    let missing_candidate = dir.join("does-not-exist.md");
+    let code_missing = cli::run(args(&[
+        "report",
+        "--from-markdown",
+        missing_candidate.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]));
+    assert_eq!(code_missing, 1);
 }
