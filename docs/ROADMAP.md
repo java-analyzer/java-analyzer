@@ -6,7 +6,7 @@
 
 Prior to `v1.0.0`, minor `0.x.0` milestones track cohesive user-facing capability tiers. Until `v1.0.0` readiness:
 - **Clean evolution over legacy shims:** `.java-analyzer.toml`, `javafmt.toml`, and CLI schemas may evolve cleanly across `0.x` releases without carrying backwards-compatibility shims; formal config/CLI backwards-compatibility guarantees begin at **`v1.0.0`**.
-- **Independent formatter packaging:** Because `crates/java-fmt` depends solely on `crates/syntax` (zero Salsa/HIR coupling), `java-fmt` and its drop-in CLI binaries ship in lockstep with workspace releases starting in `v0.5.0` (or earlier if pulled forward).
+- **Independent formatter packaging:** Because `crates/java-fmt` depends solely on `crates/syntax` (zero Salsa/HIR coupling), the single multicall `java-fmt` binary (and its `argv[0]` Unix symlink aliases) ships in lockstep with workspace releases starting in `v0.5.0` (or earlier if pulled forward).
 - **Mandatory human audit & hand-coded validation before every release:** No release (`v0.2.0` through `v1.0.0`) is cut until the maintainer has manually reviewed the milestone's changes and validated maintainability by implementing a small feature of their own **without AI coding involvement**, culminating in a full-codebase manual audit before `v1.0.0` (see **[release-human-audit-gate.md](plans/release-human-audit-gate.md)**).
 
 | Milestone | Theme | Specs & Deliverables | Status |
@@ -119,10 +119,10 @@ flowchart LR
   - `textDocument/signatureHelp` (active parameter tracking across overloads).
   - `textDocument/inlayHint` (inferred `var` types, chained types, parameter names).
   - `textDocument/semanticTokens/full` and `textDocument/foldingRange`.
-- **Spec 0014 — Java Formatting (`crates/java-fmt`, `crates/java-fmt-cli` & LSP `formatting` / `rangeFormatting`)** `[v0.5.0]`
-  - Pure, sans-IO lossless CST-driven formatter library (`crates/java-fmt`, depending only on `syntax`) embedded into `ide` for LSP formatting and usable in Rust/WASM/FFI integrations.
-  - Standalone multi-binary CLI crate (`crates/java-fmt-cli`, using `usage-rs` `multicall` + `#[usage(run)]`) shipping canonical `java-fmt` alongside dedicated flag-compatible drop-in binaries (`google-java-format`, `palantir-java-format`) for `jj fix`, `git` pre-commit/CI, Gradle/Maven Spotless, and standalone editor save-hooks (Zed, Neovim, Helix, Emacs, VS Code, IntelliJ).
-  - Built-in named code styles first: **`oracle`** (Oracle official Java code conventions), **`google`** (Google Java Style + AOSP), and **`palantir`** (Palantir Java Format), selectable via `.java-analyzer.toml` / `javafmt.toml` / CLI flags, with fine-grained options as a follow-up layer.
+- **Spec 0014 — Pretty Expressive Java Formatting (`crates/java-fmt`, `crates/java-fmt-cli`, LSP Formatting & Formatter-Driven Refactoring)** `[v0.5.0]` *(Accepted in [0014-java-formatting.md](specs/0014-java-formatting.md); notes in [0014-java-fmt-architecture.md](plans/0014-java-fmt-architecture.md))*
+  - Pure, sans-IO lossless CST-driven formatter library (`crates/java-fmt`, depending only on `syntax`) powered by a 2D Pareto-optimal `Doc` DAG engine ($\Pi_e$ + `apfmt`), embedded into `ide` for LSP `formatting` / `rangeFormatting` and `LayoutHotspot`-guided `refactor.extract` code actions.
+  - Single multicall CLI binary (`crates/java-fmt-cli`, using `usage-rs` `multicall` + `#[usage(run)]` `argv[0]` command-alias dispatch) shipping canonical `java-fmt` with zero-overhead Unix symlinks (`google-java-format -> java-fmt`, `palantir-java-format -> java-fmt`) for `jj fix`, `git` pre-commit/CI, Gradle/Maven Spotless, and standalone editor save-hooks.
+  - Opinionated micro-formatting with configurable macro-layout (`LayoutConfig` in `javafmt.toml` / `.java-analyzer.toml`), shipping first-class **`pretty`** (default), **`oracle`**, **`google`** (+ **`aosp`**), and **`palantir`** presets.
 
 ---
 
