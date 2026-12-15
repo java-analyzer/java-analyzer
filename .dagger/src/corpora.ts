@@ -299,7 +299,9 @@ export async function runWorkspaceCorpus(
     const outDir = await dag
       .container()
       .from(IMAGES.debianSlim)
-      .withFile("/usr/local/bin/java-analyzer", javaAnalyzerBin)
+      .withFile("/usr/local/bin/java-analyzer", javaAnalyzerBin, {
+        permissions: 0o755,
+      })
       .withMountedFile("/tmp/archive.tar.gz", dag.http(archiveUrl))
       .withExec(["sh", "-ec", inspectScript])
       .directory("/out")

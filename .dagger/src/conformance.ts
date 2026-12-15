@@ -24,7 +24,7 @@ function evaluatePinnedCorpora(xtaskBin: File): File {
   let container = dag
     .container()
     .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin)
+    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
 
   const unpackLines: string[] = ["mkdir -p /stage /out"]
   const validArgs: string[] = []
@@ -90,7 +90,7 @@ function evaluateJdkRelease(
   return dag
     .container()
     .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin)
+    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
     .withMountedFile("/tmp/archive.tar.gz", dag.http(archiveUrl))
     .withExec(["sh", "-ec", script])
     .file("/out/report.json")
@@ -105,7 +105,7 @@ function mergeReportShards(
   let merger = dag
     .container()
     .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin)
+    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
 
   const mergeArgs: string[] = []
   for (const shard of shards) {
@@ -129,6 +129,7 @@ export async function runParserConformance(
   xtaskBin: File,
   jdkSpec: string,
   previewVariants = "auto",
+  includePinned = true,
 ): Promise<Directory> {
   const previewMode = previewVariants.trim() || "auto"
   if (!PREVIEW_VARIANT_MODES.has(previewMode)) {
@@ -138,7 +139,9 @@ export async function runParserConformance(
   }
 
   const entries = parseJdkSelector(jdkSpec, "latest")
-  const pinnedPromise = evaluatePinnedCorpora(xtaskBin).sync()
+  const pinnedPromise = includePinned
+    ? evaluatePinnedCorpora(xtaskBin).sync()
+    : undefined
   const jdkShards = await mapWithConcurrency(entries, 4, async (entry) => {
     const includePreview =
       previewMode !== "none" &&
@@ -147,13 +150,28 @@ export async function runParserConformance(
     const file = await evaluateJdkRelease(xtaskBin, entry, includePreview)
     return { id: `jdk-${entry.release}`, file }
   })
-  const pinnedReport = await pinnedPromise
+  const shards = pinnedPromise
+    ? [{ id: "libs", file: await pinnedPromise }, ...jdkShards]
+    : jdkShards
 
-  return mergeReportShards(
-    xtaskBin,
-    [{ id: "libs", file: pinnedReport }, ...jdkShards],
-    "/out/conformance",
-  )
+  return mergeReportShards(xtaskBin, shards, "/out/conformance")
+}
+
+export async function mergeParserShardDirectory(
+  xtaskBin: File,
+  parserShardsDir: Directory,
+): Promise<Directory> {
+  const entries = (await parserShardsDir.entries())
+    .filter((name) => name.endsWith(".json"))
+    .sort()
+  if (entries.length === 0) {
+    throw new Error("No *.json parser conformance shards found in parserShardsDir")
+  }
+  const shards = entries.map((name, idx) => ({
+    id: `shard-${String(idx + 1).padStart(2, "0")}-${name.replace(/\.json$/, "")}`,
+    file: parserShardsDir.file(name),
+  }))
+  return mergeReportShards(xtaskBin, shards, "/out/conformance")
 }
 
 export async function runExperimentalConformance(
@@ -182,7 +200,7 @@ export async function runExperimentalConformance(
     const file = await dag
       .container()
       .from(IMAGES.debianSlim)
-      .withFile("/usr/local/bin/xtask", xtaskBin)
+      .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
       .withMountedFile("/tmp/archive.tar.gz", dag.http(archiveUrl))
       .withExec(["sh", "-ec", script])
       .file("/out/report.json")
@@ -218,7 +236,7 @@ export async function runDiagConformance(
   return dag
     .container()
     .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin)
+    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
     .withMountedFile("/tmp/archive.tar.gz", dag.http(archiveUrl))
     .withExec(["sh", "-ec", script, "--", selectedPhase])
     .file("/out/diagnostics.json")
@@ -242,7 +260,7 @@ export function assembleConformanceReport(input: AssembleReportInput): Directory
   const baseContainer = dag
     .container()
     .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", input.xtaskBin)
+    .withFile("/usr/local/bin/xtask", input.xtaskBin, { permissions: 0o755 })
     .withMountedFile("/in/report.json", reportJson)
     .withMountedFile("/in/diagnostics.json", input.diagnosticsFile)
     .withMountedDirectory("/in/workspace-corpus", input.workspaceCorpusDir)
@@ -285,6 +303,20 @@ export function assembleConformanceReport(input: AssembleReportInput): Directory
     ])
     .file("/out/CONFORMANCE.md")
 
+  const verdictFile = baseContainer
+    .withExec([
+      "sh",
+      "-ec",
+      'mkdir -p /out && if "$@"; then printf "pass\\n" > /out/verdict.txt; else printf "fail\\n" > /out/verdict.txt; fi',
+      "--",
+      "/usr/local/bin/xtask",
+      ...commonArgs,
+      "--out",
+      "/tmp/strict-check.md",
+      "--strict",
+    ])
+    .file("/out/verdict.txt")
+
   return dag
     .directory()
     .withFile("CONFORMANCE.md", freshReport)
@@ -292,6 +324,7 @@ export function assembleConformanceReport(input: AssembleReportInput): Directory
     .withFile("report.json", reportJson)
     .withFile("diagnostics.json", input.diagnosticsFile)
     .withDirectory("workspace-corpus", input.workspaceCorpusDir)
+    .withFile("verdict.txt", verdictFile)
 }
 
 export function syncMarkdownReport(
@@ -302,7 +335,7 @@ export function syncMarkdownReport(
   let container = dag
     .container()
     .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin)
+    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
     .withMountedFile("/in/candidate.md", candidate)
 
   if (existing) {

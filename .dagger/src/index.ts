@@ -13,6 +13,7 @@ import {
 } from "@dagger.io/dagger"
 import {
   assembleConformanceReport,
+  mergeParserShardDirectory,
   runDiagConformance,
   runExperimentalConformance,
   runParserConformance,
@@ -31,6 +32,7 @@ import {
 } from "./release.js"
 import {
   buildReleaseBins,
+  buildReleaseBinsDir,
   captureClippyAndTests,
   rustBase,
   rustWorkspace,
@@ -111,6 +113,17 @@ export class JavaAnalyzer {
   }
 
   /**
+   * Build release binaries (`java-analyzer` and `xtask`) once and export them as a directory with executable permissions.
+   */
+  @func()
+  async releaseBins(
+    @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
+    source: Directory,
+  ): Promise<Directory> {
+    return buildReleaseBinsDir(source)
+  }
+
+  /**
    * Run parser conformance checks against pinned library corpora and optional OpenJDK (`all`, `lts`, `latest`, `none`, or comma/range subsets like `8,17,21..27`) plus `--enable-preview` variants (`auto`, `all`, `none`).
    */
   @func()
@@ -119,9 +132,11 @@ export class JavaAnalyzer {
     source: Directory,
     jdkSpec = "latest",
     previewVariants = "auto",
+    includePinned = true,
+    xtaskBin?: File,
   ): Promise<Directory> {
-    const bins = await buildReleaseBins(source)
-    return runParserConformance(bins.xtask, jdkSpec, previewVariants)
+    const xtask = xtaskBin ?? (await buildReleaseBins(source)).xtask
+    return runParserConformance(xtask, jdkSpec, previewVariants, includePinned)
   }
 
   /**
@@ -146,9 +161,10 @@ export class JavaAnalyzer {
     source: Directory,
     phase = "syntax",
     jdkSpec = "latest",
+    xtaskBin?: File,
   ): Promise<File> {
-    const bins = await buildReleaseBins(source)
-    return runDiagConformance(bins.xtask, phase, jdkSpec)
+    const xtask = xtaskBin ?? (await buildReleaseBins(source)).xtask
+    return runDiagConformance(xtask, phase, jdkSpec)
   }
 
   /**
@@ -159,9 +175,69 @@ export class JavaAnalyzer {
     @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
     source: Directory,
     repos = "",
+    javaAnalyzerBin?: File,
   ): Promise<Directory> {
-    const bins = await buildReleaseBins(source)
-    return runWorkspaceCorpus(bins.javaAnalyzer, repos)
+    const bin = javaAnalyzerBin ?? (await buildReleaseBins(source)).javaAnalyzer
+    return runWorkspaceCorpus(bin, repos)
+  }
+
+  /**
+   * Run workspace Clippy, workspace tests, and diagnostic conformance in parallel, returning `clippy.txt`, `test-output.txt`, and `diagnostics.json`.
+   */
+  @func()
+  async checksAndDiag(
+    @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
+    source: Directory,
+    phase = "syntax",
+    jdkSpec = "latest",
+    xtaskBin?: File,
+  ): Promise<Directory> {
+    const xtaskPromise = xtaskBin
+      ? Promise.resolve(xtaskBin)
+      : buildReleaseBins(source).then((b) => b.xtask)
+    const [checks, diagnosticsFile] = await Promise.all([
+      captureClippyAndTests(source),
+      xtaskPromise.then((xtask) => runDiagConformance(xtask, phase, jdkSpec)),
+    ])
+    return dag
+      .directory()
+      .withNewFile("clippy.txt", `${checks.clippyStatus}\n`)
+      .withFile("test-output.txt", checks.testOutput)
+      .withFile("diagnostics.json", diagnosticsFile)
+  }
+
+  /**
+   * Merge sharded parser conformance JSONs and assemble unified `CONFORMANCE.md` + `verdict.txt` from shard directories.
+   */
+  @func()
+  async assembleReport(
+    @argument({ defaultPath: "/", ignore: REPORT_WORKSPACE_IGNORE })
+    source: Directory,
+    parserShardsDir: Directory,
+    workspaceCorpusDir: Directory,
+    checksAndDiagDir: Directory,
+    strict = false,
+    revision = "unknown",
+    xtaskBin?: File,
+  ): Promise<Directory> {
+    const rustSource = source.withoutFile("CONFORMANCE.md")
+    const xtask = xtaskBin ?? (await buildReleaseBins(rustSource)).xtask
+    const conformanceDir = await mergeParserShardDirectory(xtask, parserShardsDir)
+    const rawClippy = (await checksAndDiagDir.file("clippy.txt").contents()).trim()
+    const clippyStatus: "pass" | "fail" = rawClippy === "pass" ? "pass" : "fail"
+    return assembleConformanceReport({
+      xtaskBin: xtask,
+      existingRootReport: source.file("CONFORMANCE.md"),
+      checks: {
+        clippyStatus,
+        testOutput: checksAndDiagDir.file("test-output.txt"),
+      },
+      conformanceDir,
+      diagnosticsFile: checksAndDiagDir.file("diagnostics.json"),
+      workspaceCorpusDir,
+      revision,
+      strict,
+    })
   }
 
   /**
@@ -210,9 +286,10 @@ export class JavaAnalyzer {
     source: Directory,
     candidate: File,
     existing?: File,
+    xtaskBin?: File,
   ): Promise<File> {
-    const bins = await buildReleaseBins(source)
-    return syncMarkdownReport(bins.xtask, candidate, existing)
+    const xtask = xtaskBin ?? (await buildReleaseBins(source)).xtask
+    return syncMarkdownReport(xtask, candidate, existing)
   }
 
   /**

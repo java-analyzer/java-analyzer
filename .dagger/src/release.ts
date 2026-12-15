@@ -60,7 +60,9 @@ export async function buildAndTestLinuxDist(
     .from(IMAGES.debianSlim)
     .withMountedDirectory("/work", source)
     .withWorkdir("/work")
-    .withFile("/usr/local/bin/xtask", compiled.file("/out/xtask"))
+    .withFile("/usr/local/bin/xtask", compiled.file("/out/xtask"), {
+      permissions: 0o755,
+    })
     .withMountedFile("/in/java-analyzer", compiled.file("/out/java-analyzer"))
 
   if (commit.trim() !== "") {

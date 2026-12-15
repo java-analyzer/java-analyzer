@@ -67,21 +67,115 @@ jobs:
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           fi
 
-  conformance:
-    name: Nightly Conformance Report
+  build-bins:
+    name: Build Release Binaries
     needs: check-changes
+    if: needs.check-changes.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release binaries via Dagger
+        uses: dagger/dagger-for-github@v8.4.1
+        env:
+          EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max,scope=conformance-bins
+        with:
+          version: 'v0.21.12'
+          verb: call
+          args: release-bins export --path=target/release-bins
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+      - name: Upload release binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-release-bins
+          path: target/release-bins/*
+          retention-days: 1
+          if-no-files-found: error
+
+  conformance-shard:
+    name: Conformance Shard (${{ matrix.shard }})
+    needs: [check-changes, build-bins]
+    if: needs.check-changes.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - shard: parser-jdk-8-14
+            dagger_args: conformance --jdk-spec=8..14 --include-pinned=true --xtask-bin=target/release-bins/xtask export --path=target/shard-raw
+            stage_cmd: cp target/shard-raw/report.json target/shard-out/01-parser-jdk-8-14.json
+          - shard: parser-jdk-15-21
+            dagger_args: conformance --jdk-spec=15..21 --include-pinned=false --xtask-bin=target/release-bins/xtask export --path=target/shard-raw
+            stage_cmd: cp target/shard-raw/report.json target/shard-out/02-parser-jdk-15-21.json
+          - shard: parser-jdk-22-27
+            dagger_args: conformance --jdk-spec=22..27 --include-pinned=false --xtask-bin=target/release-bins/xtask export --path=target/shard-raw
+            stage_cmd: cp target/shard-raw/report.json target/shard-out/03-parser-jdk-22-27.json
+          - shard: workspace-corpus
+            dagger_args: workspace-corpus --java-analyzer-bin=target/release-bins/java-analyzer export --path=target/shard-out
+            stage_cmd: 'true'
+          - shard: checks-and-diag
+            dagger_args: checks-and-diag --phase=syntax --jdk-spec=latest --xtask-bin=target/release-bins/xtask export --path=target/shard-out
+            stage_cmd: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download release binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: nightly-release-bins
+          path: target/release-bins
+      - name: Prepare shard output directory
+        run: mkdir -p target/shard-out
+      - name: Execute conformance shard via Dagger
+        uses: dagger/dagger-for-github@v8.4.1
+        env:
+          EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max,scope=conformance-${{ matrix.shard }}
+        with:
+          version: 'v0.21.12'
+          verb: call
+          args: ${{ matrix.dagger_args }}
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+      - name: Stage shard output
+        run: ${{ matrix.stage_cmd }}
+      - name: Upload shard artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: target/shard-out/*
+          retention-days: 1
+          if-no-files-found: error
+
+  assemble-report:
+    name: Assemble Conformance Report
+    needs: [check-changes, build-bins, conformance-shard]
     if: needs.check-changes.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Generate conformance report via Dagger
+      - name: Download release binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: nightly-release-bins
+          path: target/release-bins
+      - name: Download conformance shards
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: target/shards
+      - name: Stage parser conformance shards
+        run: |
+          set -euo pipefail
+          mkdir -p target/parser-shards
+          cp target/shards/shard-parser-jdk-*/0*-parser-jdk-*.json target/parser-shards/
+      - name: Assemble unified conformance report via Dagger
         uses: dagger/dagger-for-github@v8.4.1
-        env:
-          EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
           version: 'v0.21.12'
           verb: call
-          args: conformance-report --revision=${{ github.sha }} export --path=target/conformance
+          args: assemble-report --parser-shards-dir=target/parser-shards --workspace-corpus-dir=target/shards/shard-workspace-corpus --checks-and-diag-dir=target/shards/shard-checks-and-diag --revision=${{ github.sha }} --xtask-bin=target/release-bins/xtask export --path=target/conformance
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
       - name: Publish conformance summary
         if: always()
@@ -101,14 +195,14 @@ jobs:
             target/conformance/workspace-corpus/*
           if-no-files-found: warn
       - name: Enforce strict conformance verdict
-        uses: dagger/dagger-for-github@v8.4.1
-        env:
-          EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
-        with:
-          version: 'v0.21.12'
-          verb: call
-          args: conformance-report --strict --revision=${{ github.sha }}
-          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          verdict="$(tr -d '[:space:]' < target/conformance/verdict.txt)"
+          echo "Strict conformance verdict: $verdict"
+          if [ "$verdict" != "pass" ]; then
+            echo "::error::Strict conformance verification failed (see CONFORMANCE.md step summary for failure breakdown)."
+            exit 1
+          fi
       - name: Refresh CONFORMANCE.md on main when metrics changed
         if: github.ref == 'refs/heads/main'
         run: |
@@ -125,6 +219,7 @@ jobs:
               dagger --progress plain call sync-conformance-report \
                 --candidate=target/conformance/CONFORMANCE.md \
                 --existing=target/conformance/origin-CONFORMANCE.md \
+                --xtask-bin=target/release-bins/xtask \
                 export --path=target/conformance/synced-CONFORMANCE.md
               if cmp -s target/conformance/origin-CONFORMANCE.md target/conformance/synced-CONFORMANCE.md; then
                 echo "No substantive conformance metric changes on origin/main; leaving CONFORMANCE.md untouched."
@@ -154,7 +249,7 @@ jobs:
 
   release-nightly:
     name: Promote Rolling Nightly Prerelease
-    needs: [check-changes, conformance]
+    needs: [check-changes, assemble-report]
     if: needs.check-changes.outputs.should_run == 'true' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/release.yml
     with:

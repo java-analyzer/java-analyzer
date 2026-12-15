@@ -80,6 +80,17 @@ export async function buildReleaseBins(source: Directory): Promise<ReleaseBinari
 }
 
 /**
+ * Packages the compiled `java-analyzer` and `xtask` binaries into a single directory with executable permissions.
+ */
+export async function buildReleaseBinsDir(source: Directory): Promise<Directory> {
+  const bins = await buildReleaseBins(source)
+  return dag
+    .directory()
+    .withFile("java-analyzer", bins.javaAnalyzer, { permissions: 0o755 })
+    .withFile("xtask", bins.xtask, { permissions: 0o755 })
+}
+
+/**
  * Runs workspace Clippy and `cargo test`, capturing status and stdout/stderr even on failure
  * so `xtask report` can render failure tables cleanly before applying `--strict`.
  */
