@@ -1,6 +1,6 @@
 # Spec 0008: Expression Type Inference & Generics
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

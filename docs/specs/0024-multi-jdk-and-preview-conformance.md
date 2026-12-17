@@ -1,6 +1,6 @@
 # Spec 0024: Multi-JDK Release Matrix, Preview Variants & Experimental Conformance
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

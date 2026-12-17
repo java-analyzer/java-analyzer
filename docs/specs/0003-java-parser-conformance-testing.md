@@ -1,6 +1,6 @@
 # Spec 0003: Java Parser Conformance Testing
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

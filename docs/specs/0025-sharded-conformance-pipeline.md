@@ -1,6 +1,6 @@
 # Spec 0025: Sharded Multi-Runner Nightly Conformance Pipeline
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

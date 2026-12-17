@@ -1,6 +1,6 @@
 # Spec 0020: Diagnostic Message & UX Conformance Testing
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

@@ -1,6 +1,6 @@
 # Spec 0009: Module-Scoped Visibility & Multi-Release Source Roots (JEP 238)
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

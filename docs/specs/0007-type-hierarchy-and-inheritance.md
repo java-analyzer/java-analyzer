@@ -1,6 +1,6 @@
 # Spec 0007: Type Hierarchy, Inheritance & `super` Resolution
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

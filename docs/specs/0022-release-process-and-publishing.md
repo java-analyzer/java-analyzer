@@ -1,6 +1,6 @@
 # Spec 0022: Release Process, Packaging & Publishing
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

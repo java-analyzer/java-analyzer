@@ -1,6 +1,6 @@
 # Spec 0017: Automated Deterministic Conformance Reporting
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

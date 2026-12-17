@@ -1,6 +1,6 @@
 # Spec 0023: Dagger CI, Conformance & Hybrid Release Pipeline
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

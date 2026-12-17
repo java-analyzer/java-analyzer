@@ -1,6 +1,6 @@
 # Spec 0002: Java Syntax Subset, Lexer and Parser
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

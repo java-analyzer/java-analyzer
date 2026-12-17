@@ -1,6 +1,6 @@
 # Spec 0004: Lightweight Workspace, Source Root Inference, and Pluggable Project Model
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

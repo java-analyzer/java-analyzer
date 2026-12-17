@@ -1,6 +1,6 @@
 # Spec 0021: Nullability & Null-Restricted Types
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

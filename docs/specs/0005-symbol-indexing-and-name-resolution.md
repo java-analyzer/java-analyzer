@@ -1,6 +1,6 @@
 # Spec 0005: Symbol Indexing, Name Resolution, and Go to Definition
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

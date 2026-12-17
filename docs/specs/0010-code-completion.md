@@ -1,6 +1,6 @@
 # Spec 0010: Code Completion, Auto-Import & Override Stubs
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

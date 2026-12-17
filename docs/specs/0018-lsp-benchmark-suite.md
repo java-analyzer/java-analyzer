@@ -1,6 +1,6 @@
 # Spec 0018: Reproducible Java LSP Benchmark Suite
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 

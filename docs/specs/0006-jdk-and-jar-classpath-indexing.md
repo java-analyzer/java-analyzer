@@ -1,6 +1,6 @@
 # Spec 0006: JDK & JAR Binary Classpath Indexing
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 
