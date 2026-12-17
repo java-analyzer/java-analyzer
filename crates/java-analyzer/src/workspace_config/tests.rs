@@ -1655,6 +1655,7 @@ fn maven_resolves_external_parent_pom_and_import_boms_from_m2_and_degrades_grace
         &ProbeOptions {
             m2_repo: Some(m2.path().to_path_buf()),
             active_jdk: Some(Release::JAVA_17),
+            ..ProbeOptions::default()
         },
     );
     assert_eq!(
@@ -1712,6 +1713,7 @@ fn maven_resolves_external_parent_pom_and_import_boms_from_m2_and_degrades_grace
         &ProbeOptions {
             m2_repo: Some(empty_m2.path().to_path_buf()),
             active_jdk: Some(Release::JAVA_17),
+            ..ProbeOptions::default()
         },
     );
     let degraded_root = degraded.layout.module_by_path(".").unwrap();
@@ -1774,6 +1776,7 @@ fn maven_evaluates_jdk_activated_profile_properties() {
         &ProbeOptions {
             m2_repo: Some(empty_m2.path().to_path_buf()),
             active_jdk: Some(Release::JAVA_17),
+            ..ProbeOptions::default()
         },
     );
     let mod_17 = probe_17.layout.module_by_path(".").unwrap();
@@ -1795,6 +1798,7 @@ fn maven_evaluates_jdk_activated_profile_properties() {
         &ProbeOptions {
             m2_repo: Some(empty_m2.path().to_path_buf()),
             active_jdk: Some(Release::JAVA_21),
+            ..ProbeOptions::default()
         },
     );
     assert_eq!(
@@ -1807,6 +1811,7 @@ fn maven_evaluates_jdk_activated_profile_properties() {
         &ProbeOptions {
             m2_repo: Some(empty_m2.path().to_path_buf()),
             active_jdk: Some(Release::JAVA_11),
+            ..ProbeOptions::default()
         },
     );
     assert_eq!(
@@ -1819,6 +1824,7 @@ fn maven_evaluates_jdk_activated_profile_properties() {
         &ProbeOptions {
             m2_repo: Some(empty_m2.path().to_path_buf()),
             active_jdk: Some(Release::JAVA_8),
+            ..ProbeOptions::default()
         },
     );
     assert_eq!(
@@ -1913,6 +1919,7 @@ fn maven_resolves_workspace_sibling_dependencies() {
         &ProbeOptions {
             m2_repo: Some(empty_m2.path().to_path_buf()),
             active_jdk: None,
+            ..ProbeOptions::default()
         },
     );
 
@@ -1952,5 +1959,39 @@ fn maven_resolves_workspace_sibling_dependencies() {
         }),
         "suite should depend on workspace sibling app with Test scope: {:?}",
         suite_mod.dependencies
+    );
+}
+
+#[test]
+fn probe_workspace_with_options_respects_env_override_over_toml() {
+    let tmp = TestDir::new();
+    tmp.write("pom.xml", "<project/>\n");
+    tmp.write("build.gradle", "");
+    tmp.write(
+        ".java-analyzer.toml",
+        "build = \"maven\"\nrelease = 17\n",
+    );
+    tmp.write(
+        "src/main/java/com/example/Main.java",
+        "package com.example;\npublic class Main {}\n",
+    );
+
+    let env = BTreeMap::from([
+        ("JAVA_ANALYZER_BUILD".to_string(), "gradle".to_string()),
+        ("JAVA_ANALYZER_RELEASE".to_string(), "21".to_string()),
+    ]);
+
+    let probe = probe_workspace_with_options(
+        tmp.path(),
+        &ProbeOptions {
+            env: Some(env),
+            ..ProbeOptions::default()
+        },
+    );
+    assert!(probe.conflicts.is_empty(), "{:?}", probe.conflicts);
+    assert_eq!(probe.resolved_build, BuildToolKind::Gradle);
+    assert_eq!(
+        probe.resolved_level,
+        LanguageLevel::new(Release::JAVA_21, false)
     );
 }

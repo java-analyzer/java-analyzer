@@ -3,11 +3,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ide::{DeltaSet, Release, WorkspaceDelta, normalize_rel_path};
-use serde::{Deserialize, Serialize};
+use ide::{DeltaSet, ModuleDelta, Release, WorkspaceDelta, normalize_rel_path};
+use usage::config::{
+    CliLayer, EnvLayer, FileScope, FromValue, Layer, LayerCtx, LayerError, LayerOutput, Layers,
+    Origin, Resolved, SourceKind, Ty, TypeError, Value, resolve,
+};
 
 use super::{
-    ExplicitConfig, WorkspaceProbe, build_tool_name, parse_build_tool_kind, parse_version_string,
+    BuildToolKind, ExplicitConfig, WorkspaceProbe, build_tool_name, parse_build_tool_kind,
+    parse_version_string,
 };
 
 pub const JAVA_ANALYZER_DOT_CONFIG_FILE: &str = ".java-analyzer.toml";
@@ -27,228 +31,561 @@ pub fn find_config_file(workspace_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-// ---- Serde DTOs for `.java-analyzer.toml` ----
+// ---- `usage::Config` Schema & Custom `FromValue` Adapters ----
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
-enum ReleaseValue {
-    Number(u16),
-    Text(String),
+/// Wrapper around [`Release`] so `crates/java-analyzer` can implement [`FromValue`] without
+/// violating Rust's orphan rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ReleaseSetting(pub Release);
+
+impl From<Release> for ReleaseSetting {
+    fn from(release: Release) -> Self {
+        Self(release)
+    }
 }
 
-impl ReleaseValue {
-    fn to_release(&self) -> Option<Release> {
-        match self {
-            Self::Number(n) => parse_version_string(&n.to_string()),
-            Self::Text(s) => parse_version_string(s),
+impl From<ReleaseSetting> for Release {
+    fn from(setting: ReleaseSetting) -> Self {
+        setting.0
+    }
+}
+
+impl FromValue for ReleaseSetting {
+    fn from_value(value: &Value) -> Result<Self, TypeError> {
+        match value {
+            Value::String(s) => parse_version_string(s).map(Self).ok_or_else(|| TypeError {
+                expected: "a supported Java release (8..=27)",
+                found: s.clone(),
+            }),
+            Value::Int(n) => parse_version_string(&n.to_string())
+                .map(Self)
+                .ok_or_else(|| TypeError {
+                    expected: "a supported Java release (8..=27)",
+                    found: n.to_string(),
+                }),
+            other => Err(TypeError {
+                expected: "a supported Java release (8..=27)",
+                found: other.display(),
+            }),
         }
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
-enum ClasspathCommand {
-    Args(Vec<String>),
-    CommandLine(String),
-}
-
-impl ClasspathCommand {
-    fn into_args(self) -> Vec<String> {
-        match self {
-            Self::Args(args) => args,
-            Self::CommandLine(cmd) => cmd.split_whitespace().map(ToString::to_string).collect(),
+impl FromValue for BuildToolKind {
+    fn from_value(value: &Value) -> Result<Self, TypeError> {
+        match value {
+            Value::String(s) => parse_build_tool_kind(s).ok_or_else(|| TypeError {
+                expected: "a build tool kind",
+                found: s.clone(),
+            }),
+            other => Err(TypeError {
+                expected: "a build tool kind",
+                found: other.display(),
+            }),
         }
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-struct RawDeltaSet {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    include: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    exclude: Vec<String>,
+/// Per-module delta settings under `[modules.<name>]` in `.java-analyzer.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModuleSettings {
+    pub release: Option<Release>,
+    pub preview: Option<bool>,
+    pub sources: DeltaSet<String>,
+    pub resources: DeltaSet<String>,
+    pub dependencies: DeltaSet<String>,
 }
 
-impl RawDeltaSet {
-    fn is_empty(&self) -> bool {
-        self.include.is_empty() && self.exclude.is_empty()
+impl ModuleSettings {
+    fn into_module_delta(self) -> ModuleDelta {
+        ModuleDelta {
+            release: self.release,
+            preview: self.preview,
+            sources: self.sources,
+            resources: self.resources,
+            dependencies: self.dependencies,
+        }
     }
+}
 
-    fn into_delta_set(self, normalize_paths: bool) -> DeltaSet<String> {
-        let map_items = |items: Vec<String>| -> Vec<String> {
-            if normalize_paths {
-                items.into_iter().map(|p| normalize_rel_path(&p)).collect()
-            } else {
-                items
-            }
+impl FromValue for ModuleSettings {
+    fn from_value(value: &Value) -> Result<Self, TypeError> {
+        let Value::Map(entries) = value else {
+            return Err(TypeError {
+                expected: "a module configuration table",
+                found: value.display(),
+            });
         };
-        DeltaSet {
-            include: map_items(self.include),
-            exclude: map_items(self.exclude),
+
+        let mut settings = Self::default();
+        for (key, val) in entries {
+            match key.as_str() {
+                "release" => {
+                    let coerced = Ty::String.coerce(val.clone())?;
+                    settings.release = Some(ReleaseSetting::from_value(&coerced)?.0);
+                }
+                "preview" => {
+                    let coerced = Ty::Bool.coerce(val.clone())?;
+                    settings.preview = Some(bool::from_value(&coerced)?);
+                }
+                "sources" => {
+                    settings.sources = delta_set_from_value(val, true)?;
+                }
+                "resources" => {
+                    settings.resources = delta_set_from_value(val, true)?;
+                }
+                "dependencies" => {
+                    settings.dependencies = delta_set_from_value(val, false)?;
+                }
+                other => {
+                    tracing::warn!(key = other, "ignoring unknown key in [modules] config table");
+                }
+            }
+        }
+        Ok(settings)
+    }
+}
+
+fn delta_set_from_value(value: &Value, normalize_paths: bool) -> Result<DeltaSet<String>, TypeError> {
+    let Value::Map(entries) = value else {
+        return Err(TypeError {
+            expected: "an include/exclude table",
+            found: value.display(),
+        });
+    };
+
+    let mut delta = DeltaSet::default();
+    for (key, val) in entries {
+        match key.as_str() {
+            "include" => {
+                let coerced = Ty::List(&Ty::String).coerce(val.clone())?;
+                let items = Vec::<String>::from_value(&coerced)?;
+                delta.include = map_delta_items(items, normalize_paths);
+            }
+            "exclude" => {
+                let coerced = Ty::List(&Ty::String).coerce(val.clone())?;
+                let items = Vec::<String>::from_value(&coerced)?;
+                delta.exclude = map_delta_items(items, normalize_paths);
+            }
+            other => {
+                tracing::warn!(key = other, "ignoring unknown key in delta table");
+            }
         }
     }
+    Ok(delta)
+}
 
-    fn from_delta_set(delta: &DeltaSet<String>) -> Self {
+fn map_delta_items(items: Vec<String>, normalize_paths: bool) -> Vec<String> {
+    if normalize_paths {
+        items.into_iter().map(|p| normalize_rel_path(&p)).collect()
+    } else {
+        items
+    }
+}
+
+/// Unified workspace configuration schema resolved across CLI flags, environment variables,
+/// `.java-analyzer.toml` / `java-analyzer.toml`, and declared defaults.
+#[derive(Debug, Clone, Default, PartialEq, Eq, usage::Config)]
+#[usage(
+    crate = usage,
+    file(path = "java-analyzer.toml", scope = "project"),
+    file(path = ".java-analyzer.toml", scope = "project")
+)]
+pub struct WorkspaceSettings {
+    /// Override detected build tool (none, maven, gradle, ant, bazel, mill, sbt, elide, jbang, custom)
+    #[usage(
+        ty = "string",
+        env = "JAVA_ANALYZER_BUILD",
+        cli("--build"),
+        choices("none", "maven", "gradle", "ant", "bazel", "mill", "sbt", "elide", "jbang", "custom")
+    )]
+    pub build: Option<BuildToolKind>,
+
+    /// Pin the JDK installation directory
+    #[usage(env = "JAVA_ANALYZER_JDK", cli("--jdk"))]
+    pub jdk: Option<PathBuf>,
+
+    /// Pin the Java release version (8..=27)
+    #[usage(ty = "string", env = "JAVA_ANALYZER_RELEASE", cli("--release"))]
+    pub release: Option<ReleaseSetting>,
+
+    /// Enable Java preview language features
+    #[usage(env = "JAVA_ANALYZER_PREVIEW", cli("--preview"))]
+    pub preview: Option<bool>,
+
+    /// Custom command to emit compile-time classpath
+    #[usage(
+        env = "JAVA_ANALYZER_CLASSPATH_COMMAND",
+        parse = "list_by_comma",
+        default_fn = Vec::new
+    )]
+    pub classpath_command: Vec<String>,
+
+    /// Include additional workspace module directories
+    #[usage(
+        ty = "set<string>",
+        env = "JAVA_ANALYZER_INCLUDE",
+        merge = "union",
+        parse = "list_by_comma",
+        cli("--include"),
+        default_fn = Vec::new
+    )]
+    pub include: Vec<String>,
+
+    /// Exclude auto-detected workspace module directories
+    #[usage(
+        ty = "set<string>",
+        env = "JAVA_ANALYZER_EXCLUDE",
+        merge = "union",
+        parse = "list_by_comma",
+        cli("--exclude"),
+        default_fn = Vec::new
+    )]
+    pub exclude: Vec<String>,
+
+    /// Per-module delta overrides keyed by relative module path or JPMS module name
+    #[usage(ty = "object", merge = "deep", default_fn = BTreeMap::new)]
+    pub modules: BTreeMap<String, ModuleSettings>,
+}
+
+impl WorkspaceSettings {
+    pub fn into_explicit_config(self) -> ExplicitConfig {
+        let mut modules = BTreeMap::new();
+        for (mod_name, mod_settings) in self.modules {
+            let norm_mod = if mod_name.contains('/') || mod_name == "." {
+                normalize_rel_path(&mod_name)
+            } else {
+                mod_name
+            };
+            let delta = mod_settings.into_module_delta();
+            if !delta.is_empty() {
+                modules.insert(norm_mod, delta);
+            }
+        }
+
+        ExplicitConfig {
+            build: self.build,
+            jdk: self.jdk,
+            release: self.release.map(Release::from),
+            preview: self.preview,
+            classpath_command: self.classpath_command,
+            delta: WorkspaceDelta {
+                include: self
+                    .include
+                    .into_iter()
+                    .map(|p| normalize_rel_path(&p))
+                    .collect(),
+                exclude: self
+                    .exclude
+                    .into_iter()
+                    .map(|p| normalize_rel_path(&p))
+                    .collect(),
+                modules,
+            },
+        }
+    }
+}
+
+// ---- TOML Config File Layer ----
+
+/// A `usage-config` [`Layer`] backed by `.java-analyzer.toml` / `java-analyzer.toml` text.
+#[derive(Debug, Clone)]
+pub struct TomlConfigLayer {
+    source_name: String,
+    content: String,
+}
+
+impl TomlConfigLayer {
+    pub fn new(source_name: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
-            include: delta.include.clone(),
-            exclude: delta.exclude.clone(),
+            source_name: source_name.into(),
+            content: content.into(),
         }
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-struct RawModuleConfig {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    release: Option<ReleaseValue>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    preview: Option<bool>,
-    #[serde(default, skip_serializing_if = "RawDeltaSet::is_empty")]
-    sources: RawDeltaSet,
-    #[serde(default, skip_serializing_if = "RawDeltaSet::is_empty")]
-    resources: RawDeltaSet,
-    #[serde(default, skip_serializing_if = "RawDeltaSet::is_empty")]
-    dependencies: RawDeltaSet,
-}
+impl Layer for TomlConfigLayer {
+    fn source(&self) -> SourceKind {
+        SourceKind::FILE
+    }
 
-impl RawModuleConfig {
-    fn is_empty(&self) -> bool {
-        self.release.is_none()
-            && self.preview.is_none()
-            && self.sources.is_empty()
-            && self.resources.is_empty()
-            && self.dependencies.is_empty()
+    fn load(&self, ctx: &LayerCtx) -> Result<LayerOutput, LayerError> {
+        let table = toml::from_str::<toml::Table>(&self.content).map_err(|err| {
+            LayerError::Unreadable {
+                source: self.source_name.clone(),
+                why: err.to_string(),
+            }
+        })?;
+
+        let origin = Origin::file(&self.source_name, FileScope::Project);
+        let mut out = LayerOutput::new();
+        for (key, value) in table {
+            emit_toml_entry(ctx, &origin, &key, value, &mut out);
+        }
+        Ok(out)
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-struct RawConfig {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    build: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    jdk: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    release: Option<ReleaseValue>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    preview: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    classpath_command: Option<ClasspathCommand>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    include: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    exclude: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    modules: BTreeMap<String, RawModuleConfig>,
+fn has_nested_registry_keys(ctx: &LayerCtx, prefix_key: &str) -> bool {
+    let prefix = format!("{prefix_key}.");
+    ctx.registry().props.iter().any(|meta| {
+        meta.key.starts_with(&prefix)
+            || meta.aliases.iter().any(|alias| alias.starts_with(&prefix))
+    })
 }
 
-// ---- Minimal-Overlay `.java-analyzer.toml` Parser & Serializer ----
+fn emit_toml_entry(
+    ctx: &LayerCtx,
+    origin: &Origin,
+    key: &str,
+    value: toml::Value,
+    out: &mut LayerOutput,
+) {
+    if let toml::Value::Table(subtable) = value {
+        if !ctx.registry().names_file_value(key) && has_nested_registry_keys(ctx, key) {
+            for (child_key, child_val) in subtable {
+                let dotted = format!("{key}.{child_key}");
+                emit_toml_entry(ctx, origin, &dotted, child_val, out);
+            }
+            return;
+        }
+        let converted = toml_to_value(toml::Value::Table(subtable));
+        push_entry_or_warn(ctx, key, converted, origin, out);
+        return;
+    }
+
+    push_entry_or_warn(ctx, key, toml_to_value(value), origin, out);
+}
+
+fn push_entry_or_warn(
+    ctx: &LayerCtx,
+    key: &str,
+    value: Value,
+    origin: &Origin,
+    out: &mut LayerOutput,
+) {
+    match ctx.entry_from_value(key, value, origin.clone()) {
+        Ok(entry) => out.push(entry),
+        Err(warning) => out.warn(warning),
+    }
+}
+
+fn toml_to_value(value: toml::Value) -> Value {
+    match value {
+        toml::Value::String(s) => Value::String(s),
+        toml::Value::Integer(i) => Value::Int(i),
+        toml::Value::Float(f) => Value::Float(f),
+        toml::Value::Boolean(b) => Value::Bool(b),
+        toml::Value::Datetime(dt) => Value::String(dt.to_string()),
+        toml::Value::Array(items) => Value::List(items.into_iter().map(toml_to_value).collect()),
+        toml::Value::Table(map) => {
+            Value::Map(map.into_iter().map(|(k, v)| (k, toml_to_value(v))).collect())
+        }
+    }
+}
+
+// ---- Layered Resolution & Minimal-Overlay TOML Serializer ----
+
+#[derive(Debug, Clone)]
+pub struct ResolvedWorkspaceConfig {
+    pub explicit: ExplicitConfig,
+    pub resolved: Option<Resolved>,
+}
+
+/// Resolves [`WorkspaceSettings`] across optional CLI, environment, and TOML file layers
+/// in canonical `usage-config` precedence (`cli > env > file > defaults`).
+pub fn resolve_workspace_config(
+    cli: Option<&CliLayer>,
+    env: Option<&EnvLayer>,
+    toml_file: Option<&TomlConfigLayer>,
+) -> ResolvedWorkspaceConfig {
+    let build_layers = |include_toml: bool| {
+        let mut layers = Layers::new();
+        if let Some(cli) = cli {
+            layers = layers.then(cli);
+        }
+        if let Some(env) = env {
+            layers = layers.then(env);
+        }
+        if include_toml && let Some(toml_file) = toml_file {
+            layers = layers.then(toml_file);
+        }
+        layers
+    };
+
+    let resolved = match resolve(WorkspaceSettings::SETTINGS_REGISTRY, build_layers(true)) {
+        Ok(res) => res,
+        Err(LayerError::Unreadable { source, why }) => {
+            tracing::warn!(
+                %source,
+                %why,
+                "failed to parse workspace TOML config; falling back to remaining layers/defaults"
+            );
+            match resolve(WorkspaceSettings::SETTINGS_REGISTRY, build_layers(false)) {
+                Ok(res) => res,
+                Err(err) => {
+                    tracing::warn!(%err, "unexpected error resolving workspace settings");
+                    return ResolvedWorkspaceConfig {
+                        explicit: ExplicitConfig::default(),
+                        resolved: None,
+                    };
+                }
+            }
+        }
+    };
+
+    for warning in &resolved.warnings {
+        tracing::warn!(
+            warning = %warning.message,
+            origin = warning.origin.as_ref().map(|o| o.describe()),
+            "workspace configuration warning"
+        );
+    }
+
+    let (settings, read_errors) = WorkspaceSettings::read_lossy(&resolved);
+    for err in &read_errors.0 {
+        tracing::warn!(%err, "failed to read workspace setting; using default");
+    }
+
+    let explicit = settings
+        .map(WorkspaceSettings::into_explicit_config)
+        .unwrap_or_default();
+
+    ResolvedWorkspaceConfig {
+        explicit,
+        resolved: Some(resolved),
+    }
+}
 
 pub fn parse_config_toml(text: &str) -> ExplicitConfig {
-    let raw = match toml::from_str::<RawConfig>(text) {
-        Ok(raw) => raw,
-        Err(err) => {
-            tracing::warn!(%err, "failed to parse workspace TOML config; falling back to defaults");
-            return ExplicitConfig::default();
-        }
-    };
+    let layer = TomlConfigLayer::new(JAVA_ANALYZER_DOT_CONFIG_FILE, text);
+    resolve_workspace_config(None, None, Some(&layer)).explicit
+}
 
-    let mut cfg = ExplicitConfig {
-        build: raw.build.as_deref().and_then(parse_build_tool_kind),
-        jdk: raw.jdk,
-        release: raw.release.as_ref().and_then(ReleaseValue::to_release),
-        preview: raw.preview,
-        classpath_command: raw
-            .classpath_command
-            .map(ClasspathCommand::into_args)
-            .unwrap_or_default(),
-        delta: WorkspaceDelta {
-            include: raw
-                .include
-                .into_iter()
-                .map(|p| normalize_rel_path(&p))
-                .collect(),
-            exclude: raw
-                .exclude
-                .into_iter()
-                .map(|p| normalize_rel_path(&p))
-                .collect(),
-            modules: BTreeMap::new(),
-        },
-    };
+fn strings_to_toml_array(items: &[String]) -> toml::Value {
+    toml::Value::Array(items.iter().cloned().map(toml::Value::String).collect())
+}
 
-    for (mod_name, raw_mod) in raw.modules {
-        let norm_mod = if mod_name.contains('/') || mod_name == "." {
-            normalize_rel_path(&mod_name)
-        } else {
-            mod_name
-        };
-        let entry = cfg.delta.modules.entry(norm_mod).or_default();
-        if let Some(rel) = raw_mod.release.as_ref().and_then(ReleaseValue::to_release) {
-            entry.release = Some(rel);
-        }
-        if let Some(prev) = raw_mod.preview {
-            entry.preview = Some(prev);
-        }
-        if !raw_mod.sources.is_empty() {
-            entry.sources = raw_mod.sources.into_delta_set(true);
-        }
-        if !raw_mod.resources.is_empty() {
-            entry.resources = raw_mod.resources.into_delta_set(true);
-        }
-        if !raw_mod.dependencies.is_empty() {
-            entry.dependencies = raw_mod.dependencies.into_delta_set(false);
-        }
+fn delta_set_to_toml(delta: &DeltaSet<String>) -> Option<toml::Value> {
+    if delta.is_empty() {
+        return None;
     }
-
-    cfg
+    let mut table = toml::Table::new();
+    if !delta.include.is_empty() {
+        table.insert("include".to_string(), strings_to_toml_array(&delta.include));
+    }
+    if !delta.exclude.is_empty() {
+        table.insert("exclude".to_string(), strings_to_toml_array(&delta.exclude));
+    }
+    Some(toml::Value::Table(table))
 }
 
 /// Serializes `config` into a minimal-overlay `.java-analyzer.toml` string against `probe`.
 /// Any field in `config` that duplicates what `probe` already uniquely inferred from Tier 2 / Tier 3
 /// is omitted so `.java-analyzer.toml` never hardcodes externally declared facts.
 pub fn render_minimal_toml(probe: &WorkspaceProbe, config: &ExplicitConfig) -> String {
-    let build = config
-        .build
-        .filter(|&b| probe.inferred_build != Some(b))
-        .map(|b| build_tool_name(b).to_string());
-
     let inferred_rel = probe.inferred_level.map(|l| l.release);
-    let release = config
-        .release
-        .filter(|&r| inferred_rel != Some(r))
-        .map(|r| ReleaseValue::Number(r.number()));
-
     let inferred_prev = probe.inferred_level.map(|l| l.preview).unwrap_or(false);
-    let preview = config.preview.filter(|&p| p != inferred_prev);
+    render_toml_table(
+        config,
+        config.build.filter(|&b| probe.inferred_build != Some(b)),
+        config.release.filter(|&r| inferred_rel != Some(r)),
+        config.preview.filter(|&p| p != inferred_prev),
+    )
+}
 
-    let classpath_command = (!config.classpath_command.is_empty())
-        .then(|| ClasspathCommand::Args(config.classpath_command.clone()));
+/// Serializes every non-empty field of `config` to TOML (without minimal-overlay elision).
+pub(crate) fn render_explicit_toml(config: &ExplicitConfig) -> String {
+    render_toml_table(config, config.build, config.release, config.preview)
+}
 
-    let mut modules = BTreeMap::new();
-    for (mod_key, mod_cfg) in &config.delta.modules {
-        let raw_mod = RawModuleConfig {
-            release: mod_cfg.release.map(|r| ReleaseValue::Number(r.number())),
-            preview: mod_cfg.preview.filter(|&p| p),
-            sources: RawDeltaSet::from_delta_set(&mod_cfg.sources),
-            resources: RawDeltaSet::from_delta_set(&mod_cfg.resources),
-            dependencies: RawDeltaSet::from_delta_set(&mod_cfg.dependencies),
-        };
-        if !raw_mod.is_empty() {
-            modules.insert(mod_key.clone(), raw_mod);
-        }
+fn render_toml_table(
+    config: &ExplicitConfig,
+    build: Option<BuildToolKind>,
+    release: Option<Release>,
+    preview: Option<bool>,
+) -> String {
+    let mut root = toml::Table::new();
+
+    if let Some(build) = build {
+        root.insert(
+            "build".to_string(),
+            toml::Value::String(build_tool_name(build).to_string()),
+        );
     }
 
-    let raw = RawConfig {
-        build,
-        jdk: config.jdk.clone(),
-        release,
-        preview,
-        classpath_command,
-        include: config.delta.include.clone(),
-        exclude: config.delta.exclude.clone(),
-        modules,
-    };
+    if let Some(jdk) = &config.jdk {
+        root.insert(
+            "jdk".to_string(),
+            toml::Value::String(jdk.to_string_lossy().into_owned()),
+        );
+    }
 
-    toml::to_string(&raw).unwrap_or_default()
+    if let Some(release) = release {
+        root.insert(
+            "release".to_string(),
+            toml::Value::Integer(i64::from(release.number())),
+        );
+    }
+
+    if let Some(preview) = preview {
+        root.insert("preview".to_string(), toml::Value::Boolean(preview));
+    }
+
+    if !config.classpath_command.is_empty() {
+        root.insert(
+            "classpath_command".to_string(),
+            strings_to_toml_array(&config.classpath_command),
+        );
+    }
+
+    if !config.delta.include.is_empty() {
+        root.insert(
+            "include".to_string(),
+            strings_to_toml_array(&config.delta.include),
+        );
+    }
+
+    if !config.delta.exclude.is_empty() {
+        root.insert(
+            "exclude".to_string(),
+            strings_to_toml_array(&config.delta.exclude),
+        );
+    }
+
+    let mut modules = toml::Table::new();
+    for (mod_key, mod_cfg) in &config.delta.modules {
+        let mut mod_table = toml::Table::new();
+        if let Some(rel) = mod_cfg.release {
+            mod_table.insert(
+                "release".to_string(),
+                toml::Value::Integer(i64::from(rel.number())),
+            );
+        }
+        if let Some(prev) = mod_cfg.preview.filter(|&p| p) {
+            mod_table.insert("preview".to_string(), toml::Value::Boolean(prev));
+        }
+        if let Some(sources) = delta_set_to_toml(&mod_cfg.sources) {
+            mod_table.insert("sources".to_string(), sources);
+        }
+        if let Some(resources) = delta_set_to_toml(&mod_cfg.resources) {
+            mod_table.insert("resources".to_string(), resources);
+        }
+        if let Some(deps) = delta_set_to_toml(&mod_cfg.dependencies) {
+            mod_table.insert("dependencies".to_string(), deps);
+        }
+        if !mod_table.is_empty() {
+            modules.insert(mod_key.clone(), toml::Value::Table(mod_table));
+        }
+    }
+    if !modules.is_empty() {
+        root.insert("modules".to_string(), toml::Value::Table(modules));
+    }
+
+    if root.is_empty() {
+        return String::new();
+    }
+    toml::to_string(&root).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -441,8 +778,8 @@ exclude = ["com.example:bad"]
     }
 
     #[test]
-    fn parses_integer_and_string_release_and_classpath_command_variants() {
-        let as_int_and_array = parse_config_toml(
+    fn parses_integer_and_string_release_and_classpath_command() {
+        let as_int = parse_config_toml(
             r#"
 release = 21
 classpath_command = ["mvn", "dependency:build-classpath", "-Dmdep.outputFile=/dev/stdout"]
@@ -451,9 +788,9 @@ classpath_command = ["mvn", "dependency:build-classpath", "-Dmdep.outputFile=/de
 release = 8
 "#,
         );
-        assert_eq!(as_int_and_array.release, Some(Release::JAVA_21));
+        assert_eq!(as_int.release, Some(Release::JAVA_21));
         assert_eq!(
-            as_int_and_array.classpath_command,
+            as_int.classpath_command,
             vec![
                 "mvn",
                 "dependency:build-classpath",
@@ -461,20 +798,20 @@ release = 8
             ]
         );
         assert_eq!(
-            as_int_and_array.delta.modules["core"].release,
+            as_int.delta.modules["core"].release,
             Some(Release::JAVA_8)
         );
 
         let as_strings = parse_config_toml(
             r#"
 release = "21"
-classpath_command = "mvn dependency:build-classpath -Dmdep.outputFile=/dev/stdout"
+classpath_command = ["mvn", "dependency:build-classpath", "-Dmdep.outputFile=/dev/stdout"]
 
 [modules.core]
 release = "1.8"
 "#,
         );
-        assert_eq!(as_strings, as_int_and_array);
+        assert_eq!(as_strings, as_int);
     }
 
     #[test]
@@ -486,6 +823,130 @@ release = "1.8"
         assert_eq!(
             parse_config_toml("release = { invalid = true }"),
             ExplicitConfig::default()
+        );
+    }
+
+    #[test]
+    fn layered_usage_config_resolution_respects_precedence_and_provenance() {
+        let toml_layer = TomlConfigLayer::new(
+            ".java-analyzer.toml",
+            r#"
+build = "maven"
+release = 17
+preview = false
+jdk = "/opt/jdk-17"
+include = ["mod-toml"]
+exclude = ["legacy-toml"]
+
+[modules."core"]
+release = 17
+dependencies = { include = ["com.example:toml-dep:1.0"] }
+"#,
+        );
+
+        let env_layer = EnvLayer::new([
+            ("JAVA_ANALYZER_BUILD".to_string(), "gradle".to_string()),
+            ("JAVA_ANALYZER_RELEASE".to_string(), "21".to_string()),
+            ("JAVA_ANALYZER_PREVIEW".to_string(), "true".to_string()),
+            (
+                "JAVA_ANALYZER_INCLUDE".to_string(),
+                "mod-env,mod-toml".to_string(),
+            ),
+            (
+                "JAVA_ANALYZER_CLASSPATH_COMMAND".to_string(),
+                "./gradlew,printClasspath".to_string(),
+            ),
+        ]);
+
+        let cli_layer = CliLayer::new([("release", "25")]).with_value(
+            "include",
+            Value::List(vec![Value::from("mod-cli")]),
+        );
+
+        let outcome =
+            resolve_workspace_config(Some(&cli_layer), Some(&env_layer), Some(&toml_layer));
+        let resolved = outcome.resolved.unwrap();
+        assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+
+        // Precedence: CLI > Env > TOML
+        assert_eq!(outcome.explicit.release, Some(Release::JAVA_25));
+        assert_eq!(
+            resolved.origin_key("release").map(|o| o.describe()),
+            Some("--release")
+        );
+        assert_eq!(outcome.explicit.build, Some(BuildToolKind::Gradle));
+        assert_eq!(
+            resolved.origin_key("build").map(|o| o.describe()),
+            Some("JAVA_ANALYZER_BUILD")
+        );
+        assert_eq!(outcome.explicit.preview, Some(true));
+        assert_eq!(outcome.explicit.jdk, Some(PathBuf::from("/opt/jdk-17")));
+        assert_eq!(
+            resolved.origin_key("jdk").map(|o| o.describe()),
+            Some(".java-analyzer.toml")
+        );
+        assert_eq!(
+            outcome.explicit.classpath_command,
+            vec!["./gradlew", "printClasspath"]
+        );
+
+        // `include` unions across TOML < Env < CLI and deduplicates as `set<string>`
+        assert_eq!(
+            outcome.explicit.delta.include,
+            vec!["mod-toml", "mod-env", "mod-cli"]
+        );
+        assert_eq!(outcome.explicit.delta.exclude, vec!["legacy-toml"]);
+        assert!(outcome.explicit.delta.modules.contains_key("core"));
+    }
+
+    #[test]
+    fn workspace_settings_spec_kdl_advertises_files_and_props() {
+        let kdl = WorkspaceSettings::spec_kdl();
+        for needle in [
+            "file \"java-analyzer.toml\"",
+            "file \".java-analyzer.toml\"",
+            "prop \"build\"",
+            "prop \"jdk\"",
+            "prop \"release\"",
+            "prop \"preview\"",
+            "prop \"classpath_command\"",
+            "prop \"include\"",
+            "prop \"exclude\"",
+            "prop \"modules\"",
+        ] {
+            assert!(kdl.contains(needle), "missing `{needle}` in:\n{kdl}");
+        }
+    }
+
+    #[test]
+    fn disallowed_build_choice_and_unknown_key_emit_warnings_without_failing() {
+        let toml_layer = TomlConfigLayer::new(
+            ".java-analyzer.toml",
+            r#"
+build = "not-a-tool"
+unknown_future_key = "ignored"
+release = 21
+"#,
+        );
+        let outcome = resolve_workspace_config(None, None, Some(&toml_layer));
+        let resolved = outcome.resolved.unwrap();
+        assert_eq!(outcome.explicit.build, None);
+        assert_eq!(outcome.explicit.release, Some(Release::JAVA_21));
+        assert!(
+            resolved
+                .warnings
+                .iter()
+                .any(|w| w.kind == usage::config::WarningKind::NotAllowed),
+            "expected NotAllowed warning: {:?}",
+            resolved.warnings
+        );
+        assert!(
+            resolved
+                .warnings
+                .iter()
+                .any(|w| w.kind == usage::config::WarningKind::UnknownSetting),
+            "expected UnknownSetting warning: {:?}",
+            resolved.warnings
         );
     }
 }

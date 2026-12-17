@@ -37,7 +37,11 @@ use ide::{
 };
 
 pub use jdk::{discover_jdks, is_valid_jdk_home, probe_jdk_release};
-pub use toml_config::{find_config_file, parse_config_toml, render_minimal_toml};
+pub use toml_config::{
+    ResolvedWorkspaceConfig, TomlConfigLayer, WorkspaceSettings, find_config_file,
+    parse_config_toml, render_minimal_toml, resolve_workspace_config,
+};
+pub(crate) use toml_config::render_explicit_toml;
 pub use versions::{
     PlannedVersionFileEdit, is_reconcilable_version_source, parse_version_string,
     plan_version_reconciliation, reconcile_version_conflict,
@@ -239,6 +243,8 @@ pub struct ProbeOptions {
     pub m2_repo: Option<PathBuf>,
     /// Override the active JDK release used for Maven `<activation><jdk>` profile matching.
     pub active_jdk: Option<Release>,
+    /// Override environment variables used during workspace config resolution (defaults to process env).
+    pub env: Option<BTreeMap<String, String>>,
 }
 
 /// Probes `workspace_dir` strictly read-only following the 3-tier precedence rules.
@@ -252,10 +258,28 @@ pub fn probe_workspace_with_options(
     options: &ProbeOptions,
 ) -> WorkspaceProbe {
     let config_file = find_config_file(workspace_dir);
-    let explicit_config = config_file
-        .as_ref()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .map(|text| parse_config_toml(&text));
+    let toml_layer = config_file.as_ref().and_then(|path| {
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(".java-analyzer.toml");
+                Some(TomlConfigLayer::new(name, text))
+            }
+            Err(err) => {
+                tracing::warn!(path = %path.display(), %err, "failed to read workspace config file");
+                None
+            }
+        }
+    });
+    let env_layer = match &options.env {
+        Some(vars) => usage::config::EnvLayer::new(vars.clone()),
+        None => usage::config::EnvLayer::from_process(),
+    };
+    let resolved_cfg = resolve_workspace_config(None, Some(&env_layer), toml_layer.as_ref());
+    let explicit_config = (config_file.is_some() || !resolved_cfg.explicit.is_empty())
+        .then_some(resolved_cfg.explicit);
 
     let active_jdk = options
         .active_jdk

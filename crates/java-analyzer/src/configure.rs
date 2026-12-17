@@ -14,9 +14,10 @@ use ide::{ModuleDependency, ModuleTarget, Release, RootScope, normalize_rel_path
 use crate::{
     cli::ConfigureArgs,
     workspace_config::{
-        BuildToolKind, Conflict, ExplicitConfig, WorkspaceProbe, build_tool_name, discover_jdks,
-        parse_build_tool_kind, parse_version_string, probe_workspace, reconcile_version_conflict,
-        render_minimal_toml,
+        BuildToolKind, Conflict, ExplicitConfig, TomlConfigLayer, WorkspaceProbe, build_tool_name,
+        discover_jdks, parse_build_tool_kind, parse_version_string, probe_workspace,
+        reconcile_version_conflict, render_explicit_toml, render_minimal_toml,
+        resolve_workspace_config,
     },
 };
 
@@ -40,10 +41,24 @@ pub fn run_with_io<R: BufRead, W: Write>(
     };
 
     let mut probe = probe_workspace(&workspace_dir);
-    let mut desired = probe.explicit_config.clone().unwrap_or_default();
-
-    // Apply CLI flag mutations onto `desired`
-    apply_cli_args_to_config(&args, &mut desired);
+    let mut desired = probe
+        .config_file
+        .as_ref()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|text| {
+            let cli_layer = args.to_cli_layer();
+            let toml_layer = TomlConfigLayer::new(".java-analyzer.toml", text);
+            let mut resolved =
+                resolve_workspace_config(Some(&cli_layer), None, Some(&toml_layer)).explicit;
+            reconcile_cli_delta_exclusions(&args, &mut resolved);
+            apply_module_deltas_to_config(&args, &mut resolved);
+            resolved
+        })
+        .unwrap_or_else(|| {
+            let mut cfg = ExplicitConfig::default();
+            apply_cli_args_to_config(&args, &mut cfg);
+            cfg
+        });
 
     // Handle `--reconcile` flag non-interactively
     if args.reconcile {
@@ -138,37 +153,27 @@ fn apply_delta_items(
 }
 
 pub(crate) fn apply_cli_args_to_config(args: &ConfigureArgs, cfg: &mut ExplicitConfig) {
-    if let Some(build) = args.build {
-        cfg.build = Some(build);
-    }
-    if let Some(jdk) = &args.jdk {
-        cfg.jdk = Some(jdk.clone());
-    }
-    if let Some(rel) = args.release {
-        cfg.release = Some(rel.into());
-    }
-    if let Some(prev) = args.preview_override() {
-        cfg.preview = Some(prev);
-    }
-    if let Some(cmd) = &args.classpath_cmd {
-        let parts: Vec<String> = cmd.split_whitespace().map(ToString::to_string).collect();
-        if !parts.is_empty() {
-            cfg.classpath_command = parts;
-        }
-    }
-    apply_delta_items(
-        &args.include_modules,
-        true,
-        &mut cfg.delta.include,
-        &mut cfg.delta.exclude,
-    );
-    apply_delta_items(
-        &args.exclude_modules,
-        true,
-        &mut cfg.delta.exclude,
-        &mut cfg.delta.include,
-    );
+    let cli_layer = args.to_cli_layer();
+    let base_toml = render_explicit_toml(cfg);
+    let base_layer = (!base_toml.is_empty())
+        .then(|| TomlConfigLayer::new(".java-analyzer.toml", base_toml));
+    *cfg = resolve_workspace_config(Some(&cli_layer), None, base_layer.as_ref()).explicit;
+    reconcile_cli_delta_exclusions(args, cfg);
+    apply_module_deltas_to_config(args, cfg);
+}
 
+fn reconcile_cli_delta_exclusions(args: &ConfigureArgs, cfg: &mut ExplicitConfig) {
+    for raw in &args.include_modules {
+        let val = normalize_rel_path(raw);
+        cfg.delta.exclude.retain(|x| x != &val);
+    }
+    for raw in &args.exclude_modules {
+        let val = normalize_rel_path(raw);
+        cfg.delta.include.retain(|x| x != &val);
+    }
+}
+
+fn apply_module_deltas_to_config(args: &ConfigureArgs, cfg: &mut ExplicitConfig) {
     let has_module_deltas = !args.include_source.is_empty()
         || !args.exclude_source.is_empty()
         || !args.include_resource.is_empty()
@@ -688,5 +693,37 @@ mod tests {
             vec!["github:google/guava#v33.3.1"]
         );
         assert_eq!(mod_delta.dependencies.exclude, vec!["maven:junit:junit"]);
+    }
+
+    #[test]
+    fn configure_merges_cli_flags_over_existing_toml_via_usage_config() {
+        let tmp = TestDir::new();
+        tmp.write("pom.xml", "<project/>\n");
+        tmp.write("build.gradle", "");
+        tmp.write(
+            ".java-analyzer.toml",
+            r#"
+build = "maven"
+include = ["mod-a", "mod-b"]
+"#,
+        );
+
+        let args = ConfigureArgs {
+            workspace_dir: Some(tmp.path().to_path_buf()),
+            build: Some(BuildToolKind::Gradle),
+            include_modules: vec!["mod-c".to_string()],
+            exclude_modules: vec!["mod-a".to_string()],
+            yes: true,
+            ..Default::default()
+        };
+        let mut input = Cursor::new("");
+        let mut output = Vec::new();
+        run_with_io(args, false, &mut input, &mut output).unwrap();
+
+        let probe = probe_workspace(tmp.path());
+        let cfg = probe.explicit_config.unwrap();
+        assert_eq!(cfg.build, Some(BuildToolKind::Gradle));
+        assert_eq!(cfg.delta.include, vec!["mod-b", "mod-c"]);
+        assert_eq!(cfg.delta.exclude, vec!["mod-a"]);
     }
 }

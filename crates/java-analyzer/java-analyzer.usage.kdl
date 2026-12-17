@@ -100,3 +100,47 @@ cmd completion help="Generate shell completions" {
 cmd usage-spec help="Print the canonical KDL usage spec for java-analyzer to stdout" hide=#true {
     flag "-h --help" help="Print help" action=help builtin=#true
 }
+config {
+    file "java-analyzer.toml"
+    file ".java-analyzer.toml"
+    prop "build" type="option<string>" optional=#true help="Override detected build tool (none, maven, gradle, ant, bazel, mill, sbt, elide, jbang, custom)" {
+        env "JAVA_ANALYZER_BUILD"
+        cli "--build"
+        choices {
+            choice "none"
+            choice "maven"
+            choice "gradle"
+            choice "ant"
+            choice "bazel"
+            choice "mill"
+            choice "sbt"
+            choice "elide"
+            choice "jbang"
+            choice "custom"
+        }
+    }
+    prop "jdk" type="option<path>" optional=#true help="Pin the JDK installation directory" {
+        env "JAVA_ANALYZER_JDK"
+        cli "--jdk"
+    }
+    prop "release" type="option<string>" optional=#true help="Pin the Java release version (8..=27)" {
+        env "JAVA_ANALYZER_RELEASE"
+        cli "--release"
+    }
+    prop "preview" type="option<bool>" optional=#true help="Enable Java preview language features" {
+        env "JAVA_ANALYZER_PREVIEW"
+        cli "--preview"
+    }
+    prop "classpath_command" type="list<string>" optional=#true parse="list_by_comma" help="Custom command to emit compile-time classpath" {
+        env "JAVA_ANALYZER_CLASSPATH_COMMAND"
+    }
+    prop "include" type="set<string>" optional=#true merge="union" parse="list_by_comma" help="Include additional workspace module directories" {
+        env "JAVA_ANALYZER_INCLUDE"
+        cli "--include"
+    }
+    prop "exclude" type="set<string>" optional=#true merge="union" parse="list_by_comma" help="Exclude auto-detected workspace module directories" {
+        env "JAVA_ANALYZER_EXCLUDE"
+        cli "--exclude"
+    }
+    prop "modules" type="object" optional=#true merge="deep" help="Per-module delta overrides keyed by relative module path or JPMS module name"
+}

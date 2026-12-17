@@ -8,7 +8,9 @@ use std::{
 
 use ide::{Release, normalize_rel_path};
 
-use crate::workspace_config::{BuildToolKind, parse_version_string};
+use crate::workspace_config::{
+    BuildToolKind, WorkspaceSettings, build_tool_name, parse_version_string,
+};
 
 /// A validated Java release argument (`8..=27`) parsed from `--release <N>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -45,6 +47,8 @@ impl FromStr for ReleaseArg {
     version = env!("CARGO_PKG_VERSION"),
     unknown_flags = "error",
     validate_with = validate_cli,
+    config = WorkspaceSettings,
+    settings,
     completion
 )]
 pub struct Cli {
@@ -167,15 +171,15 @@ pub struct InspectArgs {
 #[usage(crate = usage)]
 pub struct ConfigureArgs {
     /// Pin the JDK installation directory
-    #[usage(long, value_name = "PATH")]
+    #[usage(long, value_name = "PATH", setting = "jdk")]
     pub jdk: Option<PathBuf>,
 
     /// Pin the Java release version (8..=27)
-    #[usage(long, value_name = "N")]
+    #[usage(long, value_name = "N", setting = "release")]
     pub release: Option<ReleaseArg>,
 
     /// Enable Java preview features
-    #[usage(long)]
+    #[usage(long, setting = "preview")]
     pub preview: bool,
 
     /// Disable Java preview features
@@ -183,7 +187,7 @@ pub struct ConfigureArgs {
     pub no_preview: bool,
 
     /// Disambiguate build tool (none, maven, gradle, ant, bazel, mill, sbt, elide, jbang, custom)
-    #[usage(long, value_name = "KIND")]
+    #[usage(long, value_name = "KIND", setting = "build")]
     pub build: Option<BuildToolKind>,
 
     /// Set custom command to emit compile-time classpath
@@ -191,11 +195,11 @@ pub struct ConfigureArgs {
     pub classpath_cmd: Option<String>,
 
     /// Include an additional workspace module directory
-    #[usage(long = "include", var, value_name = "DIR")]
+    #[usage(long = "include", var, value_name = "DIR", setting = "include")]
     pub include_modules: Vec<String>,
 
     /// Exclude an auto-detected workspace module directory
-    #[usage(long = "exclude", var, value_name = "DIR")]
+    #[usage(long = "exclude", var, value_name = "DIR", setting = "exclude")]
     pub exclude_modules: Vec<String>,
 
     /// Target module for `--include-*` / `--exclude-*` flags
@@ -295,6 +299,58 @@ impl ConfigureArgs {
             || !self.exclude_dep.is_empty()
             || self.reconcile
     }
+
+    /// Converts explicit CLI flags into a [`usage::config::CliLayer`] for layered resolution.
+    pub fn to_cli_layer(&self) -> usage::config::CliLayer {
+        let mut layer = usage::config::CliLayer::new(std::iter::empty::<(String, String)>());
+        if let Some(build) = self.build {
+            layer = layer.with("build", build_tool_name(build));
+        }
+        if let Some(jdk) = &self.jdk {
+            match jdk.to_str() {
+                Some(s) => layer = layer.with("jdk", s),
+                None => layer = layer.with_unrepresentable("jdk"),
+            }
+        }
+        if let Some(release) = self.release {
+            layer = layer.with("release", release.0.number().to_string());
+        }
+        if let Some(preview) = self.preview_override() {
+            layer = layer.with_value("preview", usage::config::Value::Bool(preview));
+        }
+        if let Some(cmd) = &self.classpath_cmd {
+            let parts: Vec<usage::config::Value> = cmd
+                .split_whitespace()
+                .map(usage::config::Value::from)
+                .collect();
+            if !parts.is_empty() {
+                layer = layer.with_value("classpath_command", usage::config::Value::List(parts));
+            }
+        }
+        if !self.include_modules.is_empty() {
+            layer = layer.with_value(
+                "include",
+                usage::config::Value::List(
+                    self.include_modules
+                        .iter()
+                        .map(|s| usage::config::Value::from(normalize_rel_path(s)))
+                        .collect(),
+                ),
+            );
+        }
+        if !self.exclude_modules.is_empty() {
+            layer = layer.with_value(
+                "exclude",
+                usage::config::Value::List(
+                    self.exclude_modules
+                        .iter()
+                        .map(|s| usage::config::Value::from(normalize_rel_path(s)))
+                        .collect(),
+                ),
+            );
+        }
+        layer
+    }
 }
 
 /// Parses CLI arguments (excluding `argv[0]`) using `usage-rs`'s embedded outcome handler.
@@ -329,6 +385,17 @@ mod tests {
             checked_in, live,
             "crates/java-analyzer/java-analyzer.usage.kdl is out of sync with Cli; regenerate with `cargo run -p java-analyzer -- usage-spec > crates/java-analyzer/java-analyzer.usage.kdl`"
         );
+    }
+
+    #[test]
+    fn cli_settings_have_zero_drift_and_kdl_includes_config_block() {
+        let drift = Cli::SETTINGS_REGISTRY.drift(Cli::SETTINGS_BINDINGS);
+        assert!(drift.is_empty(), "CLI settings drift detected: {drift:?}");
+
+        let kdl = Cli::to_kdl();
+        assert!(kdl.contains("config {"), "missing config block in:\n{kdl}");
+        assert!(kdl.contains("prop \"build\""), "missing build prop in:\n{kdl}");
+        assert!(kdl.contains("prop \"release\""), "missing release prop in:\n{kdl}");
     }
 
     #[test]
