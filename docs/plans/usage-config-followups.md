@@ -4,7 +4,7 @@ Status: Planned
 
 Tracked per `AGENTS.md` Rule 5. Follow-up scope for adopting `usage-rs` v7's `config` feature (`usage-config`) and `multicall` / `#[usage(run)]` patterns across `java-analyzer` and future Spec 0014 tooling.
 
-## 1. Unified Config Schema via `usage-config` (`features = ["config"]`)
+## 1. Unified Config Schema via `usage-config` (`features = ["config"]`) *(Done)*
 
 Currently, `usage-rs` is configured in the workspace `Cargo.toml` with `features = ["completions"]` (and `features = ["test"]` in `[dev-dependencies]`), while configuration files and CLI flags are wired separately:
 - `.java-analyzer.toml` / `java-analyzer.toml` is parsed manually via `serde` + `toml` DTOs in `crates/java-analyzer/src/workspace_config/toml_config.rs` (`ReleaseValue`, `ClasspathCommand`, `RawDeltaSet`, etc.), separate from `ConfigureArgs` / `InspectArgs` in `crates/java-analyzer/src/cli.rs`.

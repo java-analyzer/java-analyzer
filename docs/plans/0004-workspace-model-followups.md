@@ -4,7 +4,7 @@ Status: Planned
 
 Follow-up items from [Spec 0004](../specs/0004-lightweight-project-and-workspace-model.md) deferred from the initial implementation to be handled in later iterations.
 
-## 1. LSP Quick-Fix Code Actions (`textDocument/codeAction`)
+## 1. LSP Quick-Fix Code Actions (`textDocument/codeAction`) *(Done)*
 - Advertise `code_action_provider` in `crates/java-analyzer/src/server.rs`.
 - Attach `WorkspaceEdit` Quick-Fix code actions to workspace diagnostics:
   - **`PackageMismatch`**: update the file's `package` declaration to match the authoritative `package-info.java` or enclosing `SourceRoot` relative path.
@@ -13,7 +13,7 @@ Follow-up items from [Spec 0004](../specs/0004-lightweight-project-and-workspace
     2. *(Fallback)* Add a minimal `release = N` override to `.java-analyzer.toml`.
   - **`BuildToolConflict`**: add a minimal `build = "..."` disambiguation entry to `.java-analyzer.toml`.
 
-## 2. Additional Tier 2 Manifest Introspectors
+## 2. Additional Tier 2 Manifest Introspectors *(Done)*
 Currently `pom.xml`, `build.gradle[.kts]`, `build.xml`, and `ivy.xml` are introspected for release levels, source roots, and compile-time dependencies. Extend `crates/java-analyzer/src/workspace_config.rs` to extract compile-time metadata from the remaining detected build specs:
 - **Bazel** (`MODULE.bazel`, `BUILD.bazel`): `java_library` / `java_binary` `srcs` and `deps` (beyond `.bazelrc` `--java_language_version`).
 - **Mill** (`build.mill`, `build.sc`): `javacOptions`, `ivyDeps`, `compileIvyDeps`, `moduleDeps`.
@@ -26,7 +26,7 @@ Upgrade the interactive session in `crates/java-analyzer/src/cli.rs` from number
 - Arrow-key / `j`/`k` / spacebar single-select and multi-select widgets with live fuzzy filtering (for JDK selection, conflict resolution, and module/source toggles).
 - Readline input with Tab autocompletion for filesystem paths (`--jdk`, `sources`, `resources`, local `.jar`s), discovered workspace module names, and installed JDK versions.
 
-## 4. Real-World Project Inference Gaps
+## 4. Real-World Project Inference Gaps *(Done)*
 Remaining deferred items discovered via `mise run workspace-corpus` across 12 public repositories:
 
 ### Ant + Ivy (`apache/ant-ivy`, `apache/ant`, `apache/tomcat`)

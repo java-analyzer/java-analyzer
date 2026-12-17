@@ -22,13 +22,13 @@ To keep hand-coding ergonomic before every release:
 1. **Human-Sized, Single-Responsibility Modules**:
    - Aim for ~200–700 lines of production code per file; split multi-thousand-line monoliths into cohesive submodules behind a thin, well-documented `mod.rs` facade.
    - Keep large unit-test suites in dedicated `tests.rs` submodules rather than appending 1,000+ lines of tests to core implementation files.
-   - **Pre-`v0.2.0` module-splitting targets** (to clean up before the `v0.2.0` audit):
-     - `crates/hir/src/completion.rs` (~4.8k lines → split into `matcher.rs`, `access.rs`, `expected_ty.rs`, `dot.rs`, `scope.rs`, `override_stubs.rs`, `tests.rs`)
-     - `crates/hir/src/lib.rs` (~3.1k lines → move inline unit tests into `crates/hir/src/tests.rs`)
-     - `crates/ide/src/binary.rs` (~2.0k lines → split stub synthesis vs. source/HTML Javadoc extraction + `tests.rs`)
-     - `crates/ide/src/completion/mod.rs` (~2.0k lines → split per-context collectors out of `mod.rs`)
-     - `crates/java-analyzer/src/server.rs` (~1.7k lines → separate LSP request/response conversion from main loop & `GlobalState`)
-     - `xtask/src/bench/mod.rs` (~1.8k lines → separate probe execution from CLI orchestration)
+   - **Pre-`v0.2.0` module-splitting targets** *(Done)*:
+     - ~~`crates/hir/src/completion.rs`~~ → split into `crates/hir/src/completion/{mod,matcher,access,expected_ty,members,dot,scope,enclosing,in_scope_types,override_stubs,tests}.rs`
+     - ~~`crates/hir/src/lib.rs`~~ → inline unit tests moved into `crates/hir/src/tests.rs`
+     - ~~`crates/ide/src/binary.rs`~~ → split into `crates/ide/src/binary/{mod,stub,source_doc,html_doc,tests}.rs`
+     - ~~`crates/ide/src/completion/mod.rs`~~ → split into `crates/ide/src/completion/{mod,import_module,type_position,expr_member,type_items}.rs`
+     - ~~`crates/java-analyzer/src/server.rs`~~ → split into `crates/java-analyzer/src/server/{mod,state,handlers,code_actions,convert,tests}.rs`
+     - ~~`xtask/src/bench/mod.rs`~~ → split into `xtask/src/bench/{mod,runner,ops,env}.rs`
 2. **Explicit Top-Down Orientation**:
    - Each crate `lib.rs` / subsystem `mod.rs` should state its responsibility, key invariants (e.g. Salsa early-cutoff rules, `VisibleScope` isolation, UTF-16 boundary conversion), and where to look when adding a new capability.
    - Zero duplicated resolution or generic-substitution logic between `hir` and `ide`.
