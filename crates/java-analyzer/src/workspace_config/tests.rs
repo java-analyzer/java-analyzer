@@ -1,5 +1,5 @@
 use crate::test_util::TestDir;
-use ide::{LanguageLevel, ModuleDependency, Release, RootScope};
+use ide::{LanguageLevel, ModuleDependency, ModuleTarget, Release, RootScope};
 
 use super::{maven::parse_maven_properties, *};
 
@@ -1439,5 +1439,518 @@ fn xml_tags_with_attributes_namespaces_doctype_and_comments_parse_cleanly() {
                 classifier: None,
                 scope: RootScope::Main,
             })
+    );
+}
+
+#[test]
+fn ant_build_xml_deduplicates_custom_srcdir_into_root_module() {
+    let tmp = TestDir::new();
+    tmp.write(
+        "build.xml",
+        r#"<project name="ant-custom" default="compile" basedir=".">
+            <target name="compile">
+                <javac srcdir="java" destdir="build/classes" release="17"/>
+                <javac srcdir="test/custom-classpath" destdir="build/test-classes" release="17"/>
+            </target>
+        </project>"#,
+    );
+    tmp.write(
+        "java/org/apache/catalina/Server.java",
+        "package org.apache.catalina;\npublic class Server {}\n",
+    );
+    tmp.write(
+        "test/custom-classpath/org/example/CustomTest.java",
+        "package org.example;\npublic class CustomTest {}\n",
+    );
+
+    let probe = probe_workspace(tmp.path());
+    assert_eq!(probe.resolved_build, BuildToolKind::Ant);
+    assert_eq!(
+        probe.layout.modules.len(),
+        1,
+        "custom Ant srcdir entries must attach to '.' without spawning standalone modules: {:?}",
+        probe.layout.modules
+    );
+
+    let root_mod = probe.layout.module_by_path(".").unwrap();
+    let java_src = root_mod
+        .sources
+        .iter()
+        .find(|s| s.rel_path == "java" && s.scope == RootScope::Main)
+        .expect("java should be a Main source root on '.'");
+    assert_eq!(
+        java_src.files,
+        vec![probe.file_paths["java/org/apache/catalina/Server.java"]]
+    );
+
+    let custom_src = root_mod
+        .sources
+        .iter()
+        .find(|s| s.rel_path == "test/custom-classpath" && s.scope == RootScope::Test)
+        .expect("test/custom-classpath should be a Test source root on '.'");
+    assert_eq!(
+        custom_src.files,
+        vec![probe.file_paths["test/custom-classpath/org/example/CustomTest.java"]]
+    );
+}
+
+#[test]
+fn maven_resolves_external_parent_pom_and_import_boms_from_m2_and_degrades_gracefully() {
+    let m2 = TestDir::new();
+    m2.write(
+        "org/apache/apache/33/apache-33.pom",
+        r#"<project>
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>org.apache</groupId>
+            <artifactId>apache</artifactId>
+            <version>33</version>
+            <packaging>pom</packaging>
+            <properties>
+                <grandparent.prop>1.2.3</grandparent.prop>
+                <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+        </project>"#,
+    );
+    m2.write(
+        "org/apache/commons/commons-parent/78/commons-parent-78.pom",
+        r#"<project>
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+                <groupId>org.apache</groupId>
+                <artifactId>apache</artifactId>
+                <version>33</version>
+            </parent>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-parent</artifactId>
+            <version>78</version>
+            <packaging>pom</packaging>
+            <properties>
+                <commons.jmh.version>1.37</commons.jmh.version>
+                <junit.bom.version>5.11.0</junit.bom.version>
+            </properties>
+            <dependencyManagement>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.junit</groupId>
+                        <artifactId>junit-bom</artifactId>
+                        <version>${junit.bom.version}</version>
+                        <type>pom</type>
+                        <scope>import</scope>
+                    </dependency>
+                    <dependency>
+                        <groupId>org.easymock</groupId>
+                        <artifactId>easymock</artifactId>
+                        <version>5.4.0</version>
+                    </dependency>
+                </dependencies>
+            </dependencyManagement>
+        </project>"#,
+    );
+    m2.write(
+        "org/junit/junit-bom/5.11.0/junit-bom-5.11.0.pom",
+        r#"<project>
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>org.junit</groupId>
+            <artifactId>junit-bom</artifactId>
+            <version>5.11.0</version>
+            <packaging>pom</packaging>
+            <properties>
+                <junit.jupiter.version>5.11.0</junit.jupiter.version>
+            </properties>
+            <dependencyManagement>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.junit.jupiter</groupId>
+                        <artifactId>junit-jupiter-api</artifactId>
+                        <version>${junit.jupiter.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>org.junit.jupiter</groupId>
+                        <artifactId>junit-jupiter-params</artifactId>
+                        <version>${junit.jupiter.version}</version>
+                    </dependency>
+                </dependencies>
+            </dependencyManagement>
+        </project>"#,
+    );
+    m2.write(
+        "com/example/local-bom/2.0.0/local-bom-2.0.0.pom",
+        r#"<project>
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example</groupId>
+            <artifactId>local-bom</artifactId>
+            <version>2.0.0</version>
+            <packaging>pom</packaging>
+            <dependencyManagement>
+                <dependencies>
+                    <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>bom-managed-lib</artifactId>
+                        <version>2.4.1</version>
+                    </dependency>
+                </dependencies>
+            </dependencyManagement>
+        </project>"#,
+    );
+
+    let tmp = TestDir::new();
+    tmp.write(
+        "pom.xml",
+        r#"<project>
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-parent</artifactId>
+                <version>78</version>
+            </parent>
+            <artifactId>commons-lang3</artifactId>
+            <version>3.18.0-SNAPSHOT</version>
+            <dependencyManagement>
+                <dependencies>
+                    <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>local-bom</artifactId>
+                        <version>2.0.0</version>
+                        <type>pom</type>
+                        <scope>import</scope>
+                    </dependency>
+                </dependencies>
+            </dependencyManagement>
+            <dependencies>
+                <dependency>
+                    <groupId>org.openjdk.jmh</groupId>
+                    <artifactId>jmh-core</artifactId>
+                    <version>${commons.jmh.version}</version>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.example</groupId>
+                    <artifactId>gp-dep</artifactId>
+                    <version>${grandparent.prop}</version>
+                </dependency>
+                <dependency>
+                    <groupId>org.junit.jupiter</groupId>
+                    <artifactId>junit-jupiter-api</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.easymock</groupId>
+                    <artifactId>easymock</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.example</groupId>
+                    <artifactId>bom-managed-lib</artifactId>
+                </dependency>
+            </dependencies>
+        </project>"#,
+    );
+    tmp.write(
+        "src/main/java/org/apache/commons/lang3/StringUtils.java",
+        "package org.apache.commons.lang3;\npublic class StringUtils {}\n",
+    );
+
+    let probe = probe_workspace_with_options(
+        tmp.path(),
+        &ProbeOptions {
+            m2_repo: Some(m2.path().to_path_buf()),
+            active_jdk: Some(Release::JAVA_17),
+        },
+    );
+    assert_eq!(
+        probe.resolved_level,
+        LanguageLevel::new(Release::JAVA_17, false)
+    );
+    let root_mod = probe.layout.module_by_path(".").unwrap();
+    assert!(root_mod.dependencies.contains(&ModuleDependency::Maven {
+        group: "org.openjdk.jmh".to_string(),
+        artifact: "jmh-core".to_string(),
+        version: "1.37".to_string(),
+        classifier: None,
+        scope: RootScope::Test,
+    }));
+    assert!(root_mod.dependencies.contains(&ModuleDependency::Maven {
+        group: "com.example".to_string(),
+        artifact: "gp-dep".to_string(),
+        version: "1.2.3".to_string(),
+        classifier: None,
+        scope: RootScope::Main,
+    }));
+    assert!(root_mod.dependencies.contains(&ModuleDependency::Maven {
+        group: "org.junit.jupiter".to_string(),
+        artifact: "junit-jupiter-api".to_string(),
+        version: "5.11.0".to_string(),
+        classifier: None,
+        scope: RootScope::Test,
+    }));
+    assert!(root_mod.dependencies.contains(&ModuleDependency::Maven {
+        group: "org.easymock".to_string(),
+        artifact: "easymock".to_string(),
+        version: "5.4.0".to_string(),
+        classifier: None,
+        scope: RootScope::Test,
+    }));
+    assert!(root_mod.dependencies.contains(&ModuleDependency::Maven {
+        group: "com.example".to_string(),
+        artifact: "bom-managed-lib".to_string(),
+        version: "2.4.1".to_string(),
+        classifier: None,
+        scope: RootScope::Main,
+    }));
+    // <scope>import</scope> BOM entries themselves must not appear as compile dependencies.
+    assert!(!root_mod.dependencies.iter().any(|d| match d {
+        ModuleDependency::Maven { artifact, .. } => {
+            artifact == "junit-bom" || artifact == "local-bom"
+        }
+        _ => false,
+    }));
+
+    // Missing m2_repo degrades gracefully without panicking and preserves fallback "*" versions.
+    let empty_m2 = TestDir::new();
+    let degraded = probe_workspace_with_options(
+        tmp.path(),
+        &ProbeOptions {
+            m2_repo: Some(empty_m2.path().to_path_buf()),
+            active_jdk: Some(Release::JAVA_17),
+        },
+    );
+    let degraded_root = degraded.layout.module_by_path(".").unwrap();
+    assert!(degraded_root.dependencies.contains(&ModuleDependency::Maven {
+        group: "org.junit.jupiter".to_string(),
+        artifact: "junit-jupiter-api".to_string(),
+        version: "*".to_string(),
+        classifier: None,
+        scope: RootScope::Test,
+    }));
+}
+
+#[test]
+fn maven_evaluates_jdk_activated_profile_properties() {
+    let tmp = TestDir::new();
+    let empty_m2 = TestDir::new();
+    tmp.write(
+        "pom.xml",
+        r#"<project>
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson-parent</artifactId>
+            <version>2.11.0</version>
+            <properties>
+                <maven.compiler.release>8</maven.compiler.release>
+            </properties>
+            <profiles>
+                <profile>
+                    <id>JDK17</id>
+                    <activation>
+                        <jdk>[17,)</jdk>
+                    </activation>
+                    <properties>
+                        <maven.compiler.testRelease>17</maven.compiler.testRelease>
+                    </properties>
+                </profile>
+                <profile>
+                    <id>JDK11-16</id>
+                    <activation>
+                        <jdk>[11,17)</jdk>
+                    </activation>
+                    <properties>
+                        <maven.compiler.testRelease>11</maven.compiler.testRelease>
+                    </properties>
+                </profile>
+            </profiles>
+        </project>"#,
+    );
+    tmp.write(
+        "src/main/java/com/google/gson/Gson.java",
+        "package com.google.gson;\npublic class Gson {}\n",
+    );
+    tmp.write(
+        "src/test/java/com/google/gson/Java17RecordTest.java",
+        "package com.google.gson;\npublic class Java17RecordTest {}\n",
+    );
+
+    let probe_17 = probe_workspace_with_options(
+        tmp.path(),
+        &ProbeOptions {
+            m2_repo: Some(empty_m2.path().to_path_buf()),
+            active_jdk: Some(Release::JAVA_17),
+        },
+    );
+    let mod_17 = probe_17.layout.module_by_path(".").unwrap();
+    assert_eq!(mod_17.language_level, LanguageLevel::new(Release::JAVA_8, false));
+    assert_eq!(
+        mod_17.test_language_level,
+        Some(LanguageLevel::new(Release::JAVA_17, false))
+    );
+    assert_eq!(
+        probe_17.language_level_for_path(
+            &tmp.path()
+                .join("src/test/java/com/google/gson/Java17RecordTest.java")
+        ),
+        LanguageLevel::new(Release::JAVA_17, false)
+    );
+
+    let probe_21 = probe_workspace_with_options(
+        tmp.path(),
+        &ProbeOptions {
+            m2_repo: Some(empty_m2.path().to_path_buf()),
+            active_jdk: Some(Release::JAVA_21),
+        },
+    );
+    assert_eq!(
+        probe_21.layout.module_by_path(".").unwrap().test_language_level,
+        Some(LanguageLevel::new(Release::JAVA_17, false))
+    );
+
+    let probe_11 = probe_workspace_with_options(
+        tmp.path(),
+        &ProbeOptions {
+            m2_repo: Some(empty_m2.path().to_path_buf()),
+            active_jdk: Some(Release::JAVA_11),
+        },
+    );
+    assert_eq!(
+        probe_11.layout.module_by_path(".").unwrap().test_language_level,
+        Some(LanguageLevel::new(Release::JAVA_11, false))
+    );
+
+    let probe_8 = probe_workspace_with_options(
+        tmp.path(),
+        &ProbeOptions {
+            m2_repo: Some(empty_m2.path().to_path_buf()),
+            active_jdk: Some(Release::JAVA_8),
+        },
+    );
+    assert_eq!(
+        probe_8.layout.module_by_path(".").unwrap().test_language_level,
+        None
+    );
+}
+
+#[test]
+fn maven_resolves_workspace_sibling_dependencies() {
+    let tmp = TestDir::new();
+    let empty_m2 = TestDir::new();
+    tmp.write(
+        "pom.xml",
+        r#"<project>
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.multi</groupId>
+            <artifactId>multi-parent</artifactId>
+            <version>1.0.0</version>
+            <packaging>pom</packaging>
+        </project>"#,
+    );
+    // `app` sorts before `core` alphabetically, verifying order-independent sibling matching.
+    tmp.write(
+        "app/pom.xml",
+        r#"<project>
+            <parent>
+                <groupId>com.example.multi</groupId>
+                <artifactId>multi-parent</artifactId>
+                <version>1.0.0</version>
+            </parent>
+            <artifactId>multi-app</artifactId>
+            <dependencies>
+                <dependency>
+                    <groupId>${project.groupId}</groupId>
+                    <artifactId>multi-core</artifactId>
+                    <version>${project.version}</version>
+                </dependency>
+                <dependency>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
+                    <version>2.0.12</version>
+                </dependency>
+            </dependencies>
+        </project>"#,
+    );
+    tmp.write(
+        "app/src/main/java/com/example/app/App.java",
+        "package com.example.app;\npublic class App {}\n",
+    );
+    tmp.write(
+        "core/pom.xml",
+        r#"<project>
+            <parent>
+                <groupId>com.example.multi</groupId>
+                <artifactId>multi-parent</artifactId>
+                <version>1.0.0</version>
+            </parent>
+            <artifactId>multi-core</artifactId>
+        </project>"#,
+    );
+    tmp.write(
+        "core/src/main/java/com/example/core/Core.java",
+        "package com.example.core;\npublic class Core {}\n",
+    );
+    tmp.write(
+        "suite/pom.xml",
+        r#"<project>
+            <parent>
+                <groupId>com.example.multi</groupId>
+                <artifactId>multi-parent</artifactId>
+                <version>1.0.0</version>
+            </parent>
+            <artifactId>multi-suite</artifactId>
+            <dependencies>
+                <dependency>
+                    <groupId>com.example.multi</groupId>
+                    <artifactId>multi-app</artifactId>
+                    <version>1.0.0</version>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+        </project>"#,
+    );
+    tmp.write(
+        "suite/src/test/java/com/example/suite/SuiteTest.java",
+        "package com.example.suite;\npublic class SuiteTest {}\n",
+    );
+
+    let probe = probe_workspace_with_options(
+        tmp.path(),
+        &ProbeOptions {
+            m2_repo: Some(empty_m2.path().to_path_buf()),
+            active_jdk: None,
+        },
+    );
+
+    let app_mod = probe.layout.module_by_path("app").unwrap();
+    let core_mod = probe.layout.module_by_path("core").unwrap();
+    let suite_mod = probe.layout.module_by_path("suite").unwrap();
+
+    assert!(
+        app_mod.dependencies.contains(&ModuleDependency::Module {
+            target: ModuleTarget::Workspace(core_mod.id),
+            scope: RootScope::Main,
+            exported: false,
+        }),
+        "app should depend on workspace sibling core: {:?}",
+        app_mod.dependencies
+    );
+    assert!(
+        !app_mod.dependencies.iter().any(|d| matches!(
+            d,
+            ModuleDependency::Maven { artifact, .. } if artifact == "multi-core"
+        )),
+        "resolved workspace sibling must not remain ModuleDependency::Maven: {:?}",
+        app_mod.dependencies
+    );
+    assert!(app_mod.dependencies.contains(&ModuleDependency::Maven {
+        group: "org.slf4j".to_string(),
+        artifact: "slf4j-api".to_string(),
+        version: "2.0.12".to_string(),
+        classifier: None,
+        scope: RootScope::Main,
+    }));
+    assert!(
+        suite_mod.dependencies.contains(&ModuleDependency::Module {
+            target: ModuleTarget::Workspace(app_mod.id),
+            scope: RootScope::Test,
+            exported: false,
+        }),
+        "suite should depend on workspace sibling app with Test scope: {:?}",
+        suite_mod.dependencies
     );
 }

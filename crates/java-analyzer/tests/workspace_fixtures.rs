@@ -410,7 +410,7 @@ fn fixture_zero_config_jbang_compact_source() {
     let dir = TempWorkspace::new();
     dir.write(
         "Hello.java",
-        "#!/usr/bin/env -S java --source 25\n//DEPS com.google.guava:guava:33.3.1-jre\n//DEPS github:google/guava#v33.3.1\n\nvoid main() {\n    IO.println(\"Hello!\");\n}\n",
+        "#!/usr/bin/env -S java --source 25\n//DEPS com.google.guava:guava:33.3.1-jre\n//DEPS github:google/guava#v33.3.1\n//DEPS io.quarkus:quarkus-bom:${quarkus.version:3.5.0}@pom\n//DEPS io.quarkus:quarkus-picocli\n\nvoid main() {\n    IO.println(\"Hello!\");\n}\n",
     );
 
     let probe = probe_workspace(dir.path());
@@ -450,6 +450,20 @@ fn fixture_zero_config_jbang_compact_source() {
     assert!(root_mod.dependencies.contains(&ModuleDependency::Git {
         repo: "github:google/guava".to_string(),
         reference: Some("v33.3.1".to_string()),
+        scope: RootScope::Main,
+    }));
+    assert!(root_mod.dependencies.contains(&ModuleDependency::Maven {
+        group: "io.quarkus".to_string(),
+        artifact: "quarkus-bom".to_string(),
+        version: "${quarkus.version:3.5.0}@pom".to_string(),
+        classifier: None,
+        scope: RootScope::Main,
+    }));
+    assert!(root_mod.dependencies.contains(&ModuleDependency::Maven {
+        group: "io.quarkus".to_string(),
+        artifact: "quarkus-picocli".to_string(),
+        version: "*".to_string(),
+        classifier: None,
         scope: RootScope::Main,
     }));
 }
@@ -744,13 +758,15 @@ fn fixture_maven_multi_module_gson_style() {
         .layout
         .module_by_path("metrics")
         .expect("metrics module should be detected");
-    assert!(metrics_mod.dependencies.contains(&ModuleDependency::Maven {
-        group: "com.google.code.gson".to_string(),
-        artifact: "gson".to_string(),
-        version: "2.11.0".to_string(),
-        classifier: None,
-        scope: RootScope::Main,
-    }));
+    assert!(
+        metrics_mod.dependencies.contains(&ModuleDependency::Module {
+            target: ModuleTarget::Workspace(gson_mod.id),
+            scope: RootScope::Main,
+            exported: false,
+        }),
+        "metrics should resolve sibling gson dependency to Workspace(gson.id): {:?}",
+        metrics_mod.dependencies
+    );
     assert!(
         !metrics_mod.dependencies.iter().any(|d| match d {
             ModuleDependency::Maven {

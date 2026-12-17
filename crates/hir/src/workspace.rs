@@ -163,18 +163,21 @@ impl ModuleDependency {
             };
         }
 
-        // 2. Maven coordinates: `mvn:g:a:v[:c]` or `g:a:v[:c]`.
-        let maven_candidate = spec.strip_prefix("mvn:").unwrap_or(spec);
-        if !maven_candidate.contains('/') && !maven_candidate.contains('\\') {
-            let parts: Vec<&str> = maven_candidate.split(':').collect();
-            if (parts.len() == 3 || parts.len() == 4) && parts.iter().all(|p| !p.is_empty()) {
-                return Self::Maven {
-                    group: parts[0].to_string(),
-                    artifact: parts[1].to_string(),
-                    version: parts[2].to_string(),
-                    classifier: parts.get(3).map(|c| (*c).to_string()),
-                    scope,
-                };
+        // 2. Maven coordinates: `mvn:g:a`, `mvn:g:a:v[:c]`, `g:a`, or `g:a:v[:c]`.
+        if !spec.starts_with("path:") {
+            let maven_candidate = spec.strip_prefix("mvn:").unwrap_or(spec);
+            if !maven_candidate.contains('/') && !maven_candidate.contains('\\') {
+                let parts = split_colon_brace_aware(maven_candidate);
+                if (2..=4).contains(&parts.len()) && parts.iter().all(|p| !p.is_empty()) {
+                    let version = parts.get(2).copied().unwrap_or("*").to_string();
+                    return Self::Maven {
+                        group: parts[0].to_string(),
+                        artifact: parts[1].to_string(),
+                        version,
+                        classifier: parts.get(3).map(|c| (*c).to_string()),
+                        scope,
+                    };
+                }
             }
         }
 
@@ -250,6 +253,30 @@ impl ModuleDependency {
             }
         }
     }
+}
+
+/// Splits `input` on `:` only at brace depth 0 so `${prop:default}` fallback expressions remain intact.
+fn split_colon_brace_aware(input: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut brace_depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in input.char_indices() {
+        match ch {
+            '{' => brace_depth += 1,
+            '}' => brace_depth = brace_depth.saturating_sub(1),
+            ':' if brace_depth == 0 => {
+                if let Some(slice) = input.get(start..idx) {
+                    parts.push(slice);
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if let Some(tail) = input.get(start..) {
+        parts.push(tail);
+    }
+    parts
 }
 
 /// Additive and subtractive `{ include, exclude }` delta applied on top of an inferred list.
@@ -876,6 +903,32 @@ pub fn infer_workspace_layout(
         }
     }
 
+    // Seed known source roots and module ownership from manifest-declared / Tier 1 `sources.include`
+    // so custom roots like `test/custom-classpath` or `java` attach to their declaring module
+    // (typically `.`) instead of spawning duplicate standalone modules.
+    let mut declared_source_owners: BTreeMap<String, String> = BTreeMap::new();
+    for (mod_key, md) in &delta.modules {
+        let owner_mod_dir = module_headers_by_mod_dir
+            .iter()
+            .find(|(_, (_, _, mh))| mh.name == *mod_key)
+            .map(|(dir, _)| dir.clone())
+            .unwrap_or_else(|| normalize_rel_path(mod_key));
+        for inc in &md.sources.include {
+            let norm = normalize_rel_path(inc);
+            if !is_excluded(&norm, &delta.exclude) && !is_excluded(&norm, &md.sources.exclude) {
+                if norm != "." {
+                    known_source_roots.insert(norm.clone());
+                }
+                match declared_source_owners.get(&norm) {
+                    Some(existing) if existing != "." => {}
+                    _ => {
+                        declared_source_owners.insert(norm, owner_mod_dir.clone());
+                    }
+                }
+            }
+        }
+    }
+
     // 2. Consensus source-root inference per directory from regular `.java` files.
     let mut dir_root_votes: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for pf in &parsed_files {
@@ -984,7 +1037,10 @@ pub fn infer_workspace_layout(
             .or_default()
             .push(pf.id);
 
-        let mod_dir = module_dir_for_root(&src_root);
+        let mod_dir = declared_source_owners
+            .get(&src_root)
+            .cloned()
+            .unwrap_or_else(|| module_dir_for_root(&src_root));
         for dep in &pf.header.jbang_deps {
             let entry = jbang_deps_by_mod_dir.entry(mod_dir.clone()).or_default();
             if !entry.contains(dep) {
@@ -996,7 +1052,10 @@ pub fn infer_workspace_layout(
     // 4. Group source roots and resource roots into modules by `mod_dir`.
     let mut mod_source_roots: BTreeMap<String, BTreeMap<String, Vec<FileId>>> = BTreeMap::new();
     for (src_root, file_ids) in files_by_source_root {
-        let mod_dir = module_dir_for_root(&src_root);
+        let mod_dir = declared_source_owners
+            .get(&src_root)
+            .cloned()
+            .unwrap_or_else(|| module_dir_for_root(&src_root));
         mod_source_roots
             .entry(mod_dir)
             .or_default()
@@ -1773,5 +1832,118 @@ mod tests {
                 .is_none()
         );
         delta.include.clear();
+    }
+
+    #[test]
+    fn jbang_deps_parse_versionless_coordinates_and_brace_aware_prop_defaults() {
+        assert_eq!(
+            ModuleDependency::parse("io.quarkus:quarkus-picocli", RootScope::Main, &[]),
+            ModuleDependency::Maven {
+                group: "io.quarkus".to_string(),
+                artifact: "quarkus-picocli".to_string(),
+                version: "*".to_string(),
+                classifier: None,
+                scope: RootScope::Main,
+            }
+        );
+        assert_eq!(
+            ModuleDependency::parse("mvn:io.quarkus:quarkus-picocli", RootScope::Main, &[]),
+            ModuleDependency::Maven {
+                group: "io.quarkus".to_string(),
+                artifact: "quarkus-picocli".to_string(),
+                version: "*".to_string(),
+                classifier: None,
+                scope: RootScope::Main,
+            }
+        );
+        assert_eq!(
+            ModuleDependency::parse(
+                "io.quarkus:quarkus-bom:${quarkus.version:3.5.0}@pom",
+                RootScope::Main,
+                &[],
+            ),
+            ModuleDependency::Maven {
+                group: "io.quarkus".to_string(),
+                artifact: "quarkus-bom".to_string(),
+                version: "${quarkus.version:3.5.0}@pom".to_string(),
+                classifier: None,
+                scope: RootScope::Main,
+            }
+        );
+        assert_eq!(
+            ModuleDependency::parse(
+                "com.example:native-lib:${lib.ver:1.2.3}:linux-x86_64",
+                RootScope::Main,
+                &[],
+            ),
+            ModuleDependency::Maven {
+                group: "com.example".to_string(),
+                artifact: "native-lib".to_string(),
+                version: "${lib.ver:1.2.3}".to_string(),
+                classifier: Some("linux-x86_64".to_string()),
+                scope: RootScope::Main,
+            }
+        );
+        assert_eq!(
+            ModuleDependency::parse("path:foo.jar", RootScope::Main, &[]),
+            ModuleDependency::Path {
+                path: "foo.jar".to_string(),
+                scope: RootScope::Main,
+            }
+        );
+        assert_eq!(
+            ModuleDependency::parse("java.logging", RootScope::Main, &[]),
+            ModuleDependency::Module {
+                target: ModuleTarget::External("java.logging".to_string()),
+                scope: RootScope::Main,
+                exported: false,
+            }
+        );
+    }
+
+    #[test]
+    fn declared_source_root_on_root_module_attaches_files_without_duplicate_module() {
+        let main_cls = parse_tree("package org.apache.catalina;\npublic class Server {}");
+        let custom_test = parse_tree("package org.example.custom;\npublic class CustomTest {}");
+
+        let files = [
+            (
+                FileId(1),
+                "java/org/apache/catalina/Server.java",
+                &main_cls,
+            ),
+            (
+                FileId(2),
+                "test/custom-classpath/org/example/custom/CustomTest.java",
+                &custom_test,
+            ),
+        ];
+
+        let mut delta = WorkspaceDelta::default();
+        delta.modules.entry(".".to_string()).or_default().sources.include = vec![
+            "java".to_string(),
+            "test/custom-classpath".to_string(),
+        ];
+
+        let layout = infer_workspace_layout(&files, &[], LanguageLevel::latest(), &delta);
+        assert_eq!(
+            layout.modules.len(),
+            1,
+            "declared source roots on '.' must not create duplicate standalone modules: {:?}",
+            layout.modules
+        );
+
+        let root = layout.module_by_path(".").unwrap();
+        let java_src = root.sources.iter().find(|s| s.rel_path == "java").unwrap();
+        assert_eq!(java_src.scope, RootScope::Main);
+        assert_eq!(java_src.files, vec![FileId(1)]);
+
+        let custom_src = root
+            .sources
+            .iter()
+            .find(|s| s.rel_path == "test/custom-classpath")
+            .unwrap();
+        assert_eq!(custom_src.scope, RootScope::Test);
+        assert_eq!(custom_src.files, vec![FileId(2)]);
     }
 }

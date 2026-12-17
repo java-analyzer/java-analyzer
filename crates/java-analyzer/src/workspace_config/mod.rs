@@ -23,8 +23,9 @@ use std::{
 };
 
 use ide::{
-    FileId, LanguageLevel, ModuleDelta, ModuleDependency, Release, RootScope, WorkspaceDelta,
-    WorkspaceLayout, infer_workspace_layout_from_sources, is_path_within, normalize_rel_path,
+    FileId, LanguageLevel, ModuleDelta, ModuleDependency, ModuleId, ModuleTarget, Release,
+    RootScope, WorkspaceDelta, WorkspaceLayout, infer_workspace_layout_from_sources,
+    is_path_within, normalize_rel_path,
 };
 
 pub use jdk::{discover_jdks, is_valid_jdk_home, probe_jdk_release};
@@ -33,7 +34,10 @@ pub use versions::{parse_version_string, reconcile_version_conflict};
 
 use ant_ivy::{introspect_ant_build_xml, introspect_ivy_xml};
 use gradle::introspect_gradle_build;
-use maven::{introspect_maven_pom, parse_maven_pom_metadata};
+use maven::{
+    MavenParentSeed, MavenPomMetadata, MavenResolver, default_m2_repo, introspect_maven_pom,
+    parse_maven_pom_with_resolver,
+};
 use scan::scan_workspace_fs;
 use versions::detect_version_specs;
 
@@ -213,17 +217,51 @@ impl std::str::FromStr for BuildToolKind {
 
 pub use ide::parse_shebang_level;
 
+/// Optional overrides for workspace probing (primarily for deterministic testing).
+#[derive(Debug, Clone, Default)]
+pub struct ProbeOptions {
+    /// Override the local Maven repository directory (defaults to `~/.m2/repository`).
+    pub m2_repo: Option<PathBuf>,
+    /// Override the active JDK release used for Maven `<activation><jdk>` profile matching.
+    pub active_jdk: Option<Release>,
+}
+
 /// Probes `workspace_dir` strictly read-only following the 3-tier precedence rules.
 pub fn probe_workspace(workspace_dir: &Path) -> WorkspaceProbe {
+    probe_workspace_with_options(workspace_dir, &ProbeOptions::default())
+}
+
+/// Probes `workspace_dir` strictly read-only with explicit repository/JDK options.
+pub fn probe_workspace_with_options(
+    workspace_dir: &Path,
+    options: &ProbeOptions,
+) -> WorkspaceProbe {
     let config_file = find_config_file(workspace_dir);
     let explicit_config = config_file
         .as_ref()
         .and_then(|p| fs::read_to_string(p).ok())
         .map(|text| parse_config_toml(&text));
 
+    let active_jdk = options
+        .active_jdk
+        .or_else(|| {
+            explicit_config
+                .as_ref()
+                .and_then(|c| c.jdk.as_deref())
+                .and_then(probe_jdk_release)
+        })
+        .or_else(|| discover_jdks(None).into_iter().find_map(|c| c.release));
+    let m2_repo = options.m2_repo.clone().or_else(default_m2_repo);
+    let mut maven_resolver = MavenResolver::new(m2_repo, active_jdk);
+
     let build_specs = detect_build_specs(workspace_dir);
     let mut version_specs = detect_version_specs(workspace_dir);
-    let manifest_meta = introspect_manifests(workspace_dir, &build_specs, &mut version_specs);
+    let manifest_meta = introspect_manifests(
+        workspace_dir,
+        &build_specs,
+        &mut maven_resolver,
+        &mut version_specs,
+    );
 
     // Distinct build tool kinds in Tier 2 (note: build.xml and ivy.xml both have BuildToolKind::Ant)
     let mut distinct_build_kinds: Vec<BuildToolKind> = Vec::new();
@@ -365,14 +403,63 @@ pub fn probe_workspace(workspace_dir: &Path) -> WorkspaceProbe {
         .map(|(rel_path, text)| (rel_path, Arc::new(text)))
         .collect();
 
-    // Merge Tier 2 compile-time manifest dependencies into the root module (respecting Tier 1 excludes)
-    // Only attach root manifest dependencies when a `"."` module exists or there is a single module.
+    // Pass 1: Parse submodule `<mod.rel_path>/pom.xml` files and build workspace Maven coordinate map.
     let all_modules_snapshot = layout.modules.clone();
     let root_idx = layout
         .modules
         .iter()
         .position(|m| m.rel_path == ".")
         .or_else(|| (layout.modules.len() == 1).then_some(0));
+
+    let parent_seed = MavenParentSeed {
+        group_id: manifest_meta.maven_group_id.clone(),
+        artifact_id: manifest_meta.maven_artifact_id.clone(),
+        properties: manifest_meta.maven_properties.clone(),
+        managed_versions: manifest_meta.maven_managed_versions.clone(),
+        release: manifest_meta.maven_release,
+        test_release: manifest_meta.maven_test_release,
+        preview: manifest_meta.maven_preview,
+    };
+
+    let mut sub_poms: BTreeMap<usize, MavenPomMetadata> = BTreeMap::new();
+    let mut maven_coords_to_module: BTreeMap<(String, String), ModuleId> = BTreeMap::new();
+
+    if let Some(idx) = root_idx
+        && layout.modules[idx].rel_path == "."
+        && let (Some(g), Some(a)) = (
+            manifest_meta.maven_group_id.as_ref(),
+            manifest_meta.maven_artifact_id.as_ref(),
+        )
+    {
+        maven_coords_to_module.insert((g.clone(), a.clone()), layout.modules[idx].id);
+    }
+
+    for (idx, module) in layout.modules.iter().enumerate() {
+        if module.rel_path == "." {
+            continue;
+        }
+        let sub_pom_path = workspace_dir.join(&module.rel_path).join("pom.xml");
+        if sub_pom_path.is_file()
+            && let Ok(content) = fs::read_to_string(&sub_pom_path)
+        {
+            let mut visited = BTreeSet::new();
+            let sub_pom = parse_maven_pom_with_resolver(
+                &content,
+                Some(&parent_seed),
+                &mut maven_resolver,
+                &mut visited,
+            );
+            if let (Some(g), Some(a)) = (&sub_pom.group_id, &sub_pom.artifact_id) {
+                maven_coords_to_module
+                    .entry((g.clone(), a.clone()))
+                    .or_insert(module.id);
+            }
+            sub_poms.insert(idx, sub_pom);
+        }
+    }
+
+    // Pass 2: Merge Tier 2 compile-time manifest dependencies into the root module (respecting
+    // Tier 1 excludes and resolving Maven sibling coordinates to `ModuleTarget::Workspace`).
     if let Some(idx) = root_idx {
         let root_mod = &mut layout.modules[idx];
         let tier1_root_excludes: Vec<String> = explicit_config
@@ -388,14 +475,13 @@ pub fn probe_workspace(workspace_dir: &Path) -> WorkspaceProbe {
             .map(|m| m.dependencies.exclude.clone())
             .unwrap_or_default();
 
-        for dep in manifest_meta.dependencies {
-            let excluded = tier1_root_excludes
-                .iter()
-                .any(|f| dep.matches_filter(f, &all_modules_snapshot));
-            if !excluded && !root_mod.dependencies.contains(&dep) {
-                root_mod.dependencies.push(dep);
-            }
-        }
+        attach_resolved_dependencies(
+            manifest_meta.dependencies,
+            root_mod,
+            &maven_coords_to_module,
+            &tier1_root_excludes,
+            &all_modules_snapshot,
+        );
 
         if root_mod.rel_path == "."
             && let Some(test_rel) = manifest_meta.maven_test_release
@@ -413,8 +499,8 @@ pub fn probe_workspace(workspace_dir: &Path) -> WorkspaceProbe {
         }
     }
 
-    // Introspect submodule `<mod.rel_path>/pom.xml` for non-root modules
-    for module in &mut layout.modules {
+    // Apply parsed submodule `pom.xml` metadata and resolved sibling dependencies.
+    for (idx, module) in layout.modules.iter_mut().enumerate() {
         if module.rel_path == "." {
             continue;
         }
@@ -431,43 +517,33 @@ pub fn probe_workspace(workspace_dir: &Path) -> WorkspaceProbe {
             .and_then(|d| d.preview)
             .or_else(|| explicit_config.as_ref().and_then(|c| c.preview));
 
-        let sub_pom_path = workspace_dir.join(&module.rel_path).join("pom.xml");
-        if sub_pom_path.is_file() {
-            if let Ok(content) = fs::read_to_string(&sub_pom_path) {
-                let sub_pom = parse_maven_pom_metadata(
-                    &content,
-                    &manifest_meta.maven_properties,
-                    &manifest_meta.maven_managed_versions,
-                );
-
-                if tier1_release.is_none() && tier1_mod_release.is_none() {
-                    if let Some(sub_rel) = sub_pom.release {
-                        let preview = tier1_preview
-                            .unwrap_or(sub_pom.preview || module.language_level.preview);
-                        module.language_level = LanguageLevel::new(sub_rel, preview);
-                    } else if sub_pom.preview && tier1_preview.is_none() {
-                        module.language_level.preview = true;
-                    }
-                }
-
-                if let Some(test_rel) = sub_pom.test_release.or(manifest_meta.maven_test_release) {
+        if let Some(sub_pom) = sub_poms.remove(&idx) {
+            if tier1_release.is_none() && tier1_mod_release.is_none() {
+                if let Some(sub_rel) = sub_pom.release {
                     let preview =
                         tier1_preview.unwrap_or(sub_pom.preview || module.language_level.preview);
-                    module.test_language_level = Some(LanguageLevel::new(test_rel, preview));
-                }
-
-                let tier1_mod_excludes: Vec<String> = mod_delta
-                    .map(|m| m.dependencies.exclude.clone())
-                    .unwrap_or_default();
-                for dep in sub_pom.dependencies {
-                    let excluded = tier1_mod_excludes
-                        .iter()
-                        .any(|f| dep.matches_filter(f, &all_modules_snapshot));
-                    if !excluded && !module.dependencies.contains(&dep) {
-                        module.dependencies.push(dep);
-                    }
+                    module.language_level = LanguageLevel::new(sub_rel, preview);
+                } else if sub_pom.preview && tier1_preview.is_none() {
+                    module.language_level.preview = true;
                 }
             }
+
+            if let Some(test_rel) = sub_pom.test_release.or(manifest_meta.maven_test_release) {
+                let preview =
+                    tier1_preview.unwrap_or(sub_pom.preview || module.language_level.preview);
+                module.test_language_level = Some(LanguageLevel::new(test_rel, preview));
+            }
+
+            let tier1_mod_excludes: Vec<String> = mod_delta
+                .map(|m| m.dependencies.exclude.clone())
+                .unwrap_or_default();
+            attach_resolved_dependencies(
+                sub_pom.dependencies,
+                module,
+                &maven_coords_to_module,
+                &tier1_mod_excludes,
+                &all_modules_snapshot,
+            );
         } else if let Some(test_rel) = manifest_meta.maven_test_release {
             let preview = tier1_preview
                 .unwrap_or(manifest_meta.maven_preview || module.language_level.preview);
@@ -544,15 +620,59 @@ pub(super) struct ManifestMetadata {
     pub(super) extra_source_dirs: Vec<(String, RootScope)>,
     pub(super) extra_resource_dirs: Vec<String>,
     pub(super) dependencies: Vec<ModuleDependency>,
+    pub(super) maven_group_id: Option<String>,
+    pub(super) maven_artifact_id: Option<String>,
     pub(super) maven_properties: BTreeMap<String, String>,
     pub(super) maven_managed_versions: BTreeMap<(String, String), String>,
+    pub(super) maven_release: Option<Release>,
     pub(super) maven_test_release: Option<Release>,
     pub(super) maven_preview: bool,
+}
+
+fn attach_resolved_dependencies(
+    deps: Vec<ModuleDependency>,
+    module: &mut ide::ModuleData,
+    maven_coords_to_module: &BTreeMap<(String, String), ModuleId>,
+    tier1_excludes: &[String],
+    all_modules_snapshot: &[ide::ModuleData],
+) {
+    for dep in deps {
+        let resolved = match &dep {
+            ModuleDependency::Maven {
+                group,
+                artifact,
+                scope,
+                ..
+            } => {
+                if let Some(&target_id) =
+                    maven_coords_to_module.get(&(group.clone(), artifact.clone()))
+                    && target_id != module.id
+                {
+                    ModuleDependency::Module {
+                        target: ModuleTarget::Workspace(target_id),
+                        scope: *scope,
+                        exported: false,
+                    }
+                } else {
+                    dep.clone()
+                }
+            }
+            _ => dep.clone(),
+        };
+        let excluded = tier1_excludes.iter().any(|f| {
+            dep.matches_filter(f, all_modules_snapshot)
+                || resolved.matches_filter(f, all_modules_snapshot)
+        });
+        if !excluded && !module.dependencies.contains(&resolved) {
+            module.dependencies.push(resolved);
+        }
+    }
 }
 
 fn introspect_manifests(
     workspace_dir: &Path,
     build_specs: &[DetectedBuildSpec],
+    maven_resolver: &mut MavenResolver,
     version_specs: &mut Vec<DetectedVersionSpec>,
 ) -> ManifestMetadata {
     let mut meta = ManifestMetadata::default();
@@ -571,7 +691,13 @@ fn introspect_manifests(
 
         match file_name {
             "pom.xml" => {
-                introspect_maven_pom(&content, &spec.manifest_path, version_specs, &mut meta);
+                introspect_maven_pom(
+                    &content,
+                    &spec.manifest_path,
+                    maven_resolver,
+                    version_specs,
+                    &mut meta,
+                );
             }
             "build.gradle" | "build.gradle.kts" => {
                 introspect_gradle_build(
