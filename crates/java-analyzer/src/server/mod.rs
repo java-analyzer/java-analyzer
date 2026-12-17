@@ -1,3 +1,4 @@
+mod code_actions;
 mod convert;
 mod handlers;
 mod state;
@@ -19,9 +20,9 @@ use lsp_types::{
         PublishDiagnostics,
     },
     request::{
-        Completion, DocumentSymbolRequest, GotoDefinition, GotoImplementation, GotoTypeDefinition,
-        HoverRequest, Request as _, ResolveCompletionItem, TypeHierarchyPrepare,
-        TypeHierarchySubtypes, TypeHierarchySupertypes,
+        CodeActionRequest, Completion, DocumentSymbolRequest, GotoDefinition, GotoImplementation,
+        GotoTypeDefinition, HoverRequest, Request as _, ResolveCompletionItem,
+        TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
 };
 
@@ -347,6 +348,11 @@ fn dispatch_request(
                 req,
                 |s, p| s.resolve_completion_item(p),
             )?;
+        }
+        CodeActionRequest::METHOD => {
+            dispatch_snapshot_request::<CodeActionRequest, _>(state, connection, workers, req, |s, p| {
+                s.code_actions(p)
+            })?;
         }
         _ => {
             let response = Response::new_err(

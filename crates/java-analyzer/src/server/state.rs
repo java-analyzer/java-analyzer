@@ -22,7 +22,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
     classpath_loader::{JarCompanions, load_classpath},
     convert::{path_to_uri, text_range_to_range_with_index, uri_to_path},
-    workspace_config::{WorkspaceProbe, parse_shebang_level, probe_workspace},
+    workspace_config::{Conflict, WorkspaceProbe, parse_shebang_level, probe_workspace},
 };
 
 use super::convert::to_lsp_diagnostic;
@@ -49,6 +49,10 @@ impl CompletionClientCaps {
     }
 }
 
+pub(super) const CODE_PACKAGE_MISMATCH: &str = "workspace/package-mismatch";
+pub(super) const CODE_RELEASE_CONFLICT: &str = "workspace/release-conflict";
+pub(super) const CODE_BUILD_TOOL_CONFLICT: &str = "workspace/build-tool-conflict";
+
 /// All mutable server state. Lives on the main loop thread only.
 pub struct GlobalState {
     pub(super) host: AnalysisHost,
@@ -60,7 +64,7 @@ pub struct GlobalState {
     resolved_jdk: Option<Arc<PathBuf>>,
     open_files: FxHashSet<Uri>,
     next_file_id: u32,
-    pub(super) workspace_probe: Option<WorkspaceProbe>,
+    pub(super) workspace_probe: Option<Arc<WorkspaceProbe>>,
     completion_caps: CompletionClientCaps,
 }
 
@@ -73,6 +77,7 @@ pub(super) struct GlobalStateSnapshot {
     pub(super) classpath_index: Arc<ClasspathIndex>,
     pub(super) jar_companions: Arc<JarCompanions>,
     pub(super) resolved_jdk: Option<Arc<PathBuf>>,
+    pub(super) workspace_probe: Option<Arc<WorkspaceProbe>>,
     pub(super) completion_caps: CompletionClientCaps,
 }
 
@@ -142,12 +147,12 @@ impl GlobalState {
         self.jar_companions = Arc::new(companions);
         self.resolved_jdk = probe.resolved_jdk.as_ref().map(|p| Arc::new(p.clone()));
         self.host.set_classpath_index(classpath);
-        self.workspace_probe = Some(probe);
+        self.workspace_probe = Some(Arc::new(probe));
         self.sync_workspace_files();
     }
 
     pub fn workspace_probe(&self) -> Option<&WorkspaceProbe> {
-        self.workspace_probe.as_ref()
+        self.workspace_probe.as_deref()
     }
 
     pub(super) fn snapshot(&self) -> GlobalStateSnapshot {
@@ -159,6 +164,7 @@ impl GlobalState {
             classpath_index: Arc::clone(&self.classpath_index),
             jar_companions: Arc::clone(&self.jar_companions),
             resolved_jdk: self.resolved_jdk.as_ref().map(Arc::clone),
+            workspace_probe: self.workspace_probe.as_ref().map(Arc::clone),
             completion_caps: self.completion_caps,
         }
     }
@@ -359,9 +365,16 @@ impl GlobalState {
                             // Surface workspace-level conflicts
                             if let Some(probe) = &self.workspace_probe {
                                 for conflict in &probe.conflicts {
+                                    let code = match conflict {
+                                        Conflict::BuildTool(_) => CODE_BUILD_TOOL_CONFLICT,
+                                        Conflict::Release(_) => CODE_RELEASE_CONFLICT,
+                                    };
                                     diags.push(lsp_types::Diagnostic {
                                         range: text_range_to_range_with_index(&index, &text, 0, 0),
                                         severity: Some(DiagnosticSeverity::WARNING),
+                                        code: Some(lsp_types::NumberOrString::String(
+                                            code.to_string(),
+                                        )),
                                         source: Some("java-analyzer".to_string()),
                                         message: conflict.diagnostic_message(),
                                         ..Default::default()

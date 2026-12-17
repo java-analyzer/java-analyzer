@@ -188,7 +188,7 @@ fn diagnostics_deduplicates_non_adjacent_duplicates() {
     let uri = path_to_uri(&java_path).unwrap();
     state.set_text(&uri, "class Main {}\n".to_string());
 
-    let probe = state.workspace_probe.as_mut().unwrap();
+    let probe = Arc::make_mut(state.workspace_probe.as_mut().unwrap());
     assert!(probe.conflicts.len() >= 2);
     let first_conflict = probe.conflicts[0].clone();
     let dup_msg = first_conflict.diagnostic_message();

@@ -26,7 +26,7 @@ use super::{
 };
 
 impl GlobalStateSnapshot {
-    fn line_index(&self, file_id: FileId, text: &str) -> Cow<'_, LineIndex> {
+    pub(super) fn line_index(&self, file_id: FileId, text: &str) -> Cow<'_, LineIndex> {
         match self.line_indexes.get(&file_id) {
             Some(index) => Cow::Borrowed(index.as_ref()),
             None => Cow::Owned(LineIndex::new(text)),

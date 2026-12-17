@@ -30,7 +30,10 @@ use ide::{
 
 pub use jdk::{discover_jdks, is_valid_jdk_home, probe_jdk_release};
 pub use toml_config::{find_config_file, parse_config_toml, render_minimal_toml};
-pub use versions::{parse_version_string, reconcile_version_conflict};
+pub use versions::{
+    PlannedVersionFileEdit, is_reconcilable_version_source, parse_version_string,
+    plan_version_reconciliation, reconcile_version_conflict,
+};
 
 use ant_ivy::{introspect_ant_build_xml, introspect_ivy_xml};
 use gradle::introspect_gradle_build;

@@ -21,8 +21,8 @@ pub use completion::{
     completions, resolve_completion_doc,
 };
 pub use diagnostics::{
-    Diagnostic, RelatedInformation, Severity, classify_lex_error, classify_parse_error,
-    classify_syntax_error, diagnostics, diagnostics_with_layout,
+    Diagnostic, PackageFix, RelatedInformation, Severity, classify_lex_error, classify_parse_error,
+    classify_syntax_error, diagnostics, diagnostics_with_layout, package_mismatch_fix,
 };
 pub use document_symbols::{StructureNode, SymbolKind, document_symbols};
 pub use hir::{
@@ -173,6 +173,15 @@ impl Analysis {
         layout: Option<(&WorkspaceLayout, &str)>,
     ) -> Cancellable<Vec<Diagnostic>> {
         hir::catch_cancelled(|| diagnostics_with_layout(&self.db, file_id, layout))
+    }
+
+    pub fn package_mismatch_fix(
+        &self,
+        file_id: FileId,
+        layout: &WorkspaceLayout,
+        rel_path: &str,
+    ) -> Cancellable<Option<PackageFix>> {
+        hir::catch_cancelled(|| package_mismatch_fix(&self.db, file_id, layout, rel_path))
     }
 
     pub fn workspace_index_stats(&self) -> Cancellable<(usize, usize)> {

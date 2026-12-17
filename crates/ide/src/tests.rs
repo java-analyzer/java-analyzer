@@ -635,6 +635,66 @@ fn diagnostics_with_layout_reports_package_mismatch() {
     assert!(diags[0].help.is_some());
 }
 
+fn apply_text_edit(src: &str, edit: &TextEdit) -> String {
+    let start = usize::from(edit.range.start());
+    let end = usize::from(edit.range.end());
+    format!("{}{}{}", &src[..start], edit.new_text, &src[end..])
+}
+
+#[test]
+fn package_mismatch_fix_updates_inserts_and_removes_package_decl() {
+    // 1. Replace mismatched package declaration
+    let pkg_info = "package com.example;\n";
+    let wrong_src = "package wrong.pkg;\nclass Broken {}\n";
+    let db = db_with_files(&[(1, pkg_info), (2, wrong_src)]);
+    let layout = hir::infer_workspace_layout_from_sources(
+        &[
+            (FileId(1), "src/com/example/package-info.java", pkg_info),
+            (FileId(2), "src/com/example/Broken.java", wrong_src),
+        ],
+        &[],
+        hir::LanguageLevel::latest(),
+        &hir::WorkspaceDelta::default(),
+    );
+    let fix = package_mismatch_fix(&db, FileId(2), &layout, "src/com/example/Broken.java")
+        .expect("expected package mismatch fix");
+    assert_eq!(
+        apply_text_edit(wrong_src, &fix.edit),
+        "package com.example;\nclass Broken {}\n"
+    );
+
+    // 2. Insert missing package declaration when package-info.java is authoritative
+    let missing_src = "class MissingPkg {}\n";
+    let db2 = db_with_files(&[(1, pkg_info), (2, missing_src)]);
+    let fix2 = package_mismatch_fix(&db2, FileId(2), &layout, "src/com/example/MissingPkg.java")
+        .expect("expected insert package fix");
+    assert_eq!(
+        apply_text_edit(missing_src, &fix2.edit),
+        "package com.example;\n\nclass MissingPkg {}\n"
+    );
+
+    // 3. Remove package declaration when file is directly inside source root
+    let root_bad_src = "package stray.pkg;\n\nclass RootClass {}\n";
+    let db3 = db_with_files(&[(1, "package com.example;\nclass Helper {}\n"), (2, root_bad_src)]);
+    let layout3 = hir::infer_workspace_layout_from_sources(
+        &[
+            (FileId(1), "src/com/example/Helper.java", "package com.example;\nclass Helper {}\n"),
+            (FileId(2), "src/RootClass.java", root_bad_src),
+        ],
+        &[],
+        hir::LanguageLevel::latest(),
+        &hir::WorkspaceDelta::default(),
+    );
+    let fix3 = package_mismatch_fix(&db3, FileId(2), &layout3, "src/RootClass.java")
+        .expect("expected remove package fix");
+    assert_eq!(apply_text_edit(root_bad_src, &fix3.edit), "class RootClass {}\n");
+
+    // 4. Returns None when package matches
+    let good_src = "package com.example;\nclass Good {}\n";
+    let db4 = db_with_files(&[(1, pkg_info), (2, good_src)]);
+    assert!(package_mismatch_fix(&db4, FileId(2), &layout, "src/com/example/Good.java").is_none());
+}
+
 #[test]
 fn analysis_host_snapshot_isolation_and_cancellation() {
     let mut host = AnalysisHost::new();

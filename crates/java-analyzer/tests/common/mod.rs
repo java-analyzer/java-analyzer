@@ -222,6 +222,27 @@ impl Client {
     pub fn resolve_completion(&mut self, item: Value) -> Value {
         self.request("completionItem/resolve", item)
     }
+
+    pub fn code_action_uri(
+        &mut self,
+        uri: &str,
+        range: Value,
+        diagnostics: Vec<Value>,
+        only: Option<Vec<&str>>,
+    ) -> Value {
+        let context = match only {
+            Some(kinds) => json!({ "diagnostics": diagnostics, "only": kinds }),
+            None => json!({ "diagnostics": diagnostics }),
+        };
+        self.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": range,
+                "context": context
+            }),
+        )
+    }
 }
 
 pub fn start_server() -> (Client, thread::JoinHandle<()>) {

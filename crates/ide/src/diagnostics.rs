@@ -1,5 +1,7 @@
 use hir::{FileId, LexErrorKind, SourceDatabase, SyntaxError, SyntaxErrorKind, WorkspaceLayout};
-use syntax::TextRange;
+use syntax::{TextRange, TextSize, syntax_kind::SyntaxKind::*};
+
+use crate::TextEdit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Severity {
@@ -294,4 +296,105 @@ pub fn diagnostics_with_layout(
 /// Diagnostics for a file: currently its lexical and syntax errors, ordered by position.
 pub fn diagnostics(db: &dyn SourceDatabase, file_id: FileId) -> Vec<Diagnostic> {
     diagnostics_with_layout(db, file_id, None)
+}
+
+/// A quick-fix edit resolving a `workspace/package-mismatch` diagnostic in a Java source file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageFix {
+    pub title: String,
+    pub expected_package: String,
+    pub diagnostic_range: TextRange,
+    pub edit: TextEdit,
+}
+
+fn removal_range_for_package_decl(text: &str, decl_range: TextRange) -> TextRange {
+    let start = usize::from(decl_range.start());
+    let mut end = usize::from(decl_range.end());
+    let rest = text.get(end..).unwrap_or("");
+    let mut consumed = 0usize;
+    for b in rest.bytes() {
+        if b == b' ' || b == b'\t' {
+            consumed += 1;
+        } else {
+            break;
+        }
+    }
+    let after_ws = rest.get(consumed..).unwrap_or("");
+    let at_line_start = start == 0 || text.get(..start).is_some_and(|p| p.ends_with('\n'));
+    if at_line_start {
+        let nl = if after_ws.starts_with("\r\n") {
+            2
+        } else if after_ws.starts_with('\n') {
+            1
+        } else {
+            0
+        };
+        if nl > 0 {
+            consumed += nl;
+            let after_nl = rest.get(consumed..).unwrap_or("");
+            if after_nl.starts_with("\r\n") {
+                consumed += 2;
+            } else if after_nl.starts_with('\n') {
+                consumed += 1;
+            }
+        }
+    }
+    end += consumed;
+    TextRange::new(decl_range.start(), TextSize::from(end as u32))
+}
+
+/// Computes a quick-fix [`PackageFix`] for `file_id` when its `package` declaration disagrees with
+/// `layout` at `rel_path`.
+pub fn package_mismatch_fix(
+    db: &dyn SourceDatabase,
+    file_id: FileId,
+    layout: &WorkspaceLayout,
+    rel_path: &str,
+) -> Option<PackageFix> {
+    let syntax_tree = db.syntax_tree(file_id);
+    let mismatch = layout.check_file_package(file_id, rel_path, &syntax_tree)?;
+    let text = db.file_text(file_id);
+
+    let edit = if mismatch.expected.is_empty() {
+        let pkg_decl = syntax_tree.children().find(|n| n.kind() == PACKAGE_DECL)?;
+        TextEdit {
+            range: removal_range_for_package_decl(&text, pkg_decl.text_range()),
+            new_text: String::new(),
+        }
+    } else if mismatch.declared.is_some() {
+        TextEdit {
+            range: mismatch.range,
+            new_text: mismatch.expected.clone(),
+        }
+    } else if let Some(shebang) = syntax_tree.first_token().filter(|t| t.kind() == SHEBANG) {
+        TextEdit {
+            range: TextRange::empty(shebang.text_range().end()),
+            new_text: format!("\npackage {};", mismatch.expected),
+        }
+    } else {
+        let new_text = if text.is_empty() || text.starts_with('\n') || text.starts_with("\r\n") {
+            format!("package {};\n", mismatch.expected)
+        } else {
+            format!("package {};\n\n", mismatch.expected)
+        };
+        TextEdit {
+            range: TextRange::empty(0.into()),
+            new_text,
+        }
+    };
+
+    let title = if mismatch.expected.is_empty() {
+        "Remove `package` declaration".to_string()
+    } else if mismatch.declared.is_some() {
+        format!("Change package to `{}`", mismatch.expected)
+    } else {
+        format!("Add `package {};`", mismatch.expected)
+    };
+
+    Some(PackageFix {
+        title,
+        expected_package: mismatch.expected,
+        diagnostic_range: mismatch.range,
+        edit,
+    })
 }

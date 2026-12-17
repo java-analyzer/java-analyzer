@@ -4,10 +4,11 @@ use ide::{
 };
 use line_index::LineIndex;
 use lsp_types::{
-    CompletionItemLabelDetails, CompletionItemTag, CompletionOptions, CompletionTextEdit,
-    DiagnosticSeverity, DocumentSymbol, HoverProviderCapability, ImplementationProviderCapability,
-    InsertTextFormat, Location, OneOf, ServerCapabilities, SymbolKind, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TypeDefinitionProviderCapability, Uri,
+    CodeActionKind, CodeActionOptions, CodeActionProviderCapability, CompletionItemLabelDetails,
+    CompletionItemTag, CompletionOptions, CompletionTextEdit, DiagnosticSeverity, DocumentSymbol,
+    HoverProviderCapability, ImplementationProviderCapability, InsertTextFormat, Location, OneOf,
+    ServerCapabilities, SymbolKind, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TypeDefinitionProviderCapability, Uri,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,10 @@ pub fn capabilities() -> ServerCapabilities {
         implementation_provider: Some(ImplementationProviderCapability::Simple(true)),
         type_definition_provider: Some(TypeDefinitionProviderCapability::Simple(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
+        code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
+            code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]),
+            ..Default::default()
+        })),
         completion_provider: Some(CompletionOptions {
             resolve_provider: Some(true),
             trigger_characters: Some(vec![".".to_string(), ":".to_string(), "@".to_string()]),
