@@ -9,7 +9,10 @@ pub mod syntax_kind;
 
 use std::{fmt, fmt::Write as _, sync::Arc};
 
-pub use language_level::{FEATURES, Feature, LanguageLevel, Release, parse_shebang_level};
+pub use language_level::{
+    FEATURES, Feature, LanguageLevel, Release, parse_javac_options,
+    parse_jbang_comment_directive, parse_jbang_directives, parse_release_str, parse_shebang_level,
+};
 pub use lexer::{LexError, LexErrorKind};
 use rowan::{NodeOrToken, WalkEvent};
 pub use rowan::{TextRange, TextSize};

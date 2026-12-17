@@ -155,6 +155,143 @@ pub fn parse_shebang_level(text: &str) -> Option<LanguageLevel> {
     release.map(|r| LanguageLevel::new(r, preview))
 }
 
+/// Parses a Java release specifier (`"21"`, `"21+"`, `"1.8"`, `"17.0.2"`, `"temurin-21.0.2"`).
+pub fn parse_release_str(raw: &str) -> Option<Release> {
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let from_num = |n: u16| -> Option<Release> {
+        if (Release::FLOOR.number()..=Release::LATEST.number()).contains(&n) {
+            Some(Release::new(n))
+        } else {
+            None
+        }
+    };
+    if let Some(rest) = trimmed.strip_prefix("1.") {
+        let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let n: u16 = num_str.parse().ok()?;
+        return from_num(n);
+    }
+    let digit_start = trimmed.find(|c: char| c.is_ascii_digit())?;
+    let after = &trimmed[digit_start..];
+    if let Some(rest) = after.strip_prefix("1.") {
+        let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let n: u16 = num_str.parse().ok()?;
+        return from_num(n);
+    }
+    let num_str: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let n: u16 = num_str.parse().ok()?;
+    from_num(n)
+}
+
+/// Extracts `(release, enable_preview)` from a sequence of `javac` CLI option tokens.
+pub fn parse_javac_options<I, S>(tokens: I) -> (Option<Release>, bool)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let words: Vec<String> = tokens
+        .into_iter()
+        .map(|s| s.as_ref().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut release_flag = None;
+    let mut source_flag = None;
+    let mut target_flag = None;
+    let mut preview = false;
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i].as_str();
+        match word {
+            "--enable-preview" => preview = true,
+            "--release" | "-release" => {
+                if let Some(next) = words.get(i + 1)
+                    && let Some(r) = parse_release_str(next)
+                {
+                    release_flag = Some(r);
+                    i += 1;
+                }
+            }
+            "--source" | "-source" => {
+                if let Some(next) = words.get(i + 1)
+                    && let Some(r) = parse_release_str(next)
+                {
+                    source_flag = Some(r);
+                    i += 1;
+                }
+            }
+            "--target" | "-target" => {
+                if let Some(next) = words.get(i + 1)
+                    && let Some(r) = parse_release_str(next)
+                {
+                    target_flag = Some(r);
+                    i += 1;
+                }
+            }
+            arg => {
+                if let Some(val) = arg
+                    .strip_prefix("--release=")
+                    .or_else(|| arg.strip_prefix("-release="))
+                {
+                    if let Some(r) = parse_release_str(val) {
+                        release_flag = Some(r);
+                    }
+                } else if let Some(val) = arg
+                    .strip_prefix("--source=")
+                    .or_else(|| arg.strip_prefix("-source="))
+                {
+                    if let Some(r) = parse_release_str(val) {
+                        source_flag = Some(r);
+                    }
+                } else if let Some(val) = arg
+                    .strip_prefix("--target=")
+                    .or_else(|| arg.strip_prefix("-target="))
+                    && let Some(r) = parse_release_str(val)
+                {
+                    target_flag = Some(r);
+                }
+            }
+        }
+        i += 1;
+    }
+    (release_flag.or(source_flag).or(target_flag), preview)
+}
+
+/// Extracts `(release, preview)` from a JBang `//JAVA <ver>` or `//JAVAC_OPTIONS ...` comment body
+/// (with leading `//` already stripped and trimmed).
+pub fn parse_jbang_comment_directive(body: &str) -> (Option<Release>, bool) {
+    if let Some(rest) = body.strip_prefix("JAVA")
+        && rest.starts_with(char::is_whitespace)
+    {
+        let token = rest.split_whitespace().next().unwrap_or("");
+        return (parse_release_str(token), false);
+    }
+    if let Some(rest) = body.strip_prefix("JAVAC_OPTIONS")
+        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
+        return parse_javac_options(rest.split_whitespace());
+    }
+    (None, false)
+}
+
+/// Scans leading comment lines of a Java source file for JBang `//JAVA` and `//JAVAC_OPTIONS` directives.
+pub fn parse_jbang_directives(text: &str) -> (Option<Release>, bool) {
+    let mut release = None;
+    let mut preview = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(body) = trimmed.strip_prefix("//") {
+            let (rel, prev) = parse_jbang_comment_directive(body.trim());
+            if release.is_none() {
+                release = rel;
+            }
+            preview |= prev;
+        }
+    }
+    (release, preview)
+}
+
 /// One language feature introduced after [`Release::FLOOR`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Feature {

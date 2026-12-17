@@ -4,9 +4,16 @@
 //! See `docs/specs/0004-lightweight-project-and-workspace-model.md`.
 
 mod ant_ivy;
+mod bazel;
+mod elide;
 mod gradle;
+mod jbang;
 mod jdk;
+mod manifests;
 mod maven;
+mod mill;
+mod sbt;
+mod scala_lex;
 mod scan;
 mod toml_config;
 mod versions;
@@ -14,6 +21,8 @@ mod xml;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tier2_tests;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,9 +32,8 @@ use std::{
 };
 
 use ide::{
-    FileId, LanguageLevel, ModuleDelta, ModuleDependency, ModuleId, ModuleTarget, Release,
-    RootScope, WorkspaceDelta, WorkspaceLayout, infer_workspace_layout_from_sources,
-    is_path_within, normalize_rel_path,
+    FileId, LanguageLevel, ModuleDelta, ModuleId, Release, RootScope, WorkspaceDelta,
+    WorkspaceLayout, infer_workspace_layout_from_sources, is_path_within, normalize_rel_path,
 };
 
 pub use jdk::{discover_jdks, is_valid_jdk_home, probe_jdk_release};
@@ -35,10 +43,14 @@ pub use versions::{
     plan_version_reconciliation, reconcile_version_conflict,
 };
 
-use ant_ivy::{introspect_ant_build_xml, introspect_ivy_xml};
-use gradle::introspect_gradle_build;
+use ide::parse_jbang_directives;
+use jbang::collect_jbang_source_directives;
+use manifests::{
+    ManifestMetadata, attach_resolved_dependencies, detect_build_specs, introspect_manifests,
+    resolve_pending_workspace_deps,
+};
 use maven::{
-    MavenParentSeed, MavenPomMetadata, MavenResolver, default_m2_repo, introspect_maven_pom,
+    MavenParentSeed, MavenPomMetadata, MavenResolver, default_m2_repo,
     parse_maven_pom_with_resolver,
 };
 use scan::scan_workspace_fs;
@@ -259,7 +271,7 @@ pub fn probe_workspace_with_options(
 
     let build_specs = detect_build_specs(workspace_dir);
     let mut version_specs = detect_version_specs(workspace_dir);
-    let manifest_meta = introspect_manifests(
+    let mut manifest_meta = introspect_manifests(
         workspace_dir,
         &build_specs,
         &mut maven_resolver,
@@ -284,7 +296,7 @@ pub fn probe_workspace_with_options(
 
     // Distinct releases in Tier 2
     let mut distinct_releases: Vec<Release> = Vec::new();
-    let mut any_preview = false;
+    let mut any_preview = manifest_meta.preview;
     for spec in &version_specs {
         if !distinct_releases.contains(&spec.release) {
             distinct_releases.push(spec.release);
@@ -320,7 +332,7 @@ pub fn probe_workspace_with_options(
     );
     raw_java_files.sort_by(|a, b| a.0.cmp(&b.0));
 
-    // Check shebang language levels if no Tier 2 version spec
+    // Check shebang and JBang (`//JAVA`, `//JAVAC_OPTIONS`) directives across scanned `.java` files
     let mut shebang_level: Option<LanguageLevel> = None;
     for (_, text) in &raw_java_files {
         if let Some(lvl) = parse_shebang_level(text) {
@@ -328,11 +340,18 @@ pub fn probe_workspace_with_options(
             break;
         }
     }
+    let (jbang_dir_release, jbang_dir_preview) = collect_jbang_source_directives(&raw_java_files);
+    let effective_preview =
+        any_preview || jbang_dir_preview || shebang_level.is_some_and(|l| l.preview);
 
     let inferred_level = if distinct_releases.len() == 1 {
-        Some(LanguageLevel::new(distinct_releases[0], any_preview))
+        Some(LanguageLevel::new(distinct_releases[0], effective_preview))
     } else if distinct_releases.is_empty() {
         shebang_level
+            .map(|l| LanguageLevel::new(l.release, effective_preview))
+            .or_else(|| {
+                jbang_dir_release.map(|r| LanguageLevel::new(r, effective_preview))
+            })
     } else {
         None
     };
@@ -346,12 +365,13 @@ pub fn probe_workspace_with_options(
             }
         })
         .or_else(|| shebang_level.map(|l| l.release))
+        .or(jbang_dir_release)
         .unwrap_or(LanguageLevel::latest().release);
 
     let resolved_preview = explicit_config
         .as_ref()
         .and_then(|c| c.preview)
-        .unwrap_or_else(|| any_preview || shebang_level.is_some_and(|l| l.preview));
+        .unwrap_or(effective_preview);
 
     let resolved_level = LanguageLevel::new(resolved_release, resolved_preview);
 
@@ -367,6 +387,11 @@ pub fn probe_workspace_with_options(
     for res_dir in &manifest_meta.extra_resource_dirs {
         detected_resource_dirs.insert(normalize_rel_path(res_dir));
     }
+    for res_dirs in manifest_meta.per_module_resource_dirs.values() {
+        for res_dir in res_dirs {
+            detected_resource_dirs.insert(normalize_rel_path(res_dir));
+        }
+    }
     let resource_dirs_owned: Vec<String> = detected_resource_dirs.into_iter().collect();
     let resource_dir_refs: Vec<&str> = resource_dirs_owned.iter().map(String::as_str).collect();
 
@@ -376,21 +401,41 @@ pub fn probe_workspace_with_options(
         .map(|c| c.delta.clone())
         .unwrap_or_default();
 
-    let root_mod_delta = combined_delta.modules.entry(".".to_string()).or_default();
-    for (src_dir, _scope) in &manifest_meta.extra_source_dirs {
-        let norm = normalize_rel_path(src_dir);
-        if !root_mod_delta.sources.exclude.contains(&norm)
-            && !root_mod_delta.sources.include.contains(&norm)
-        {
-            root_mod_delta.sources.include.push(norm);
+    let mut add_manifest_roots = |mod_key: &str, src_dirs: &[(String, RootScope)], res_dirs: &[String]| {
+        let mod_delta = combined_delta.modules.entry(mod_key.to_string()).or_default();
+        for (src_dir, _scope) in src_dirs {
+            let norm = normalize_rel_path(src_dir);
+            if !mod_delta.sources.exclude.contains(&norm)
+                && !mod_delta.sources.include.contains(&norm)
+            {
+                mod_delta.sources.include.push(norm);
+            }
         }
+        for res_dir in res_dirs {
+            let norm = normalize_rel_path(res_dir);
+            if !mod_delta.resources.exclude.contains(&norm)
+                && !mod_delta.resources.include.contains(&norm)
+            {
+                mod_delta.resources.include.push(norm);
+            }
+        }
+    };
+    add_manifest_roots(
+        ".",
+        &manifest_meta.extra_source_dirs,
+        &manifest_meta.extra_resource_dirs,
+    );
+    for (mod_key, src_dirs) in &manifest_meta.per_module_source_dirs {
+        let res_dirs = manifest_meta
+            .per_module_resource_dirs
+            .get(mod_key)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        add_manifest_roots(mod_key, src_dirs, res_dirs);
     }
-    for res_dir in &manifest_meta.extra_resource_dirs {
-        let norm = normalize_rel_path(res_dir);
-        if !root_mod_delta.resources.exclude.contains(&norm)
-            && !root_mod_delta.resources.include.contains(&norm)
-        {
-            root_mod_delta.resources.include.push(norm);
+    for (mod_key, res_dirs) in &manifest_meta.per_module_resource_dirs {
+        if !manifest_meta.per_module_source_dirs.contains_key(mod_key) {
+            add_manifest_roots(mod_key, &[], res_dirs);
         }
     }
 
@@ -400,6 +445,43 @@ pub fn probe_workspace_with_options(
         resolved_level,
         &combined_delta,
     );
+
+    // Preserve explicit manifest-declared Test source-root scopes (e.g. Bazel `java_test`,
+    // Elide `sources.test`, Maven `<testSourceDirectory>`) even for non-conventional directory names.
+    let mut declared_src_scopes: BTreeMap<(String, String), RootScope> = BTreeMap::new();
+    for (dir, scope) in &manifest_meta.extra_source_dirs {
+        let key = (".".to_string(), normalize_rel_path(dir));
+        declared_src_scopes
+            .entry(key)
+            .and_modify(|s| {
+                if *scope == RootScope::Main {
+                    *s = RootScope::Main;
+                }
+            })
+            .or_insert(*scope);
+    }
+    for (mod_key, list) in &manifest_meta.per_module_source_dirs {
+        for (dir, scope) in list {
+            let key = (normalize_rel_path(mod_key), normalize_rel_path(dir));
+            declared_src_scopes
+                .entry(key)
+                .and_modify(|s| {
+                    if *scope == RootScope::Main {
+                        *s = RootScope::Main;
+                    }
+                })
+                .or_insert(*scope);
+        }
+    }
+    for module in &mut layout.modules {
+        for src in &mut module.sources {
+            if let Some(&scope) = declared_src_scopes.get(&(module.rel_path.clone(), src.rel_path.clone()))
+                && scope == RootScope::Test
+            {
+                src.scope = RootScope::Test;
+            }
+        }
+    }
 
     let file_contents: BTreeMap<String, Arc<String>> = raw_java_files
         .into_iter()
@@ -478,8 +560,20 @@ pub fn probe_workspace_with_options(
             .map(|m| m.dependencies.exclude.clone())
             .unwrap_or_default();
 
+        let mut root_deps = manifest_meta.dependencies;
+        if let Some(extra) = manifest_meta.per_module_dependencies.remove(&root_mod.rel_path) {
+            root_deps.extend(extra);
+        }
+        if let Some(ws_deps) = manifest_meta.pending_workspace_deps.remove(&root_mod.rel_path) {
+            root_deps.extend(resolve_pending_workspace_deps(
+                ws_deps,
+                root_mod.id,
+                &all_modules_snapshot,
+            ));
+        }
+
         attach_resolved_dependencies(
-            manifest_meta.dependencies,
+            root_deps,
             root_mod,
             &maven_coords_to_module,
             &tier1_root_excludes,
@@ -520,6 +614,10 @@ pub fn probe_workspace_with_options(
             .and_then(|d| d.preview)
             .or_else(|| explicit_config.as_ref().and_then(|c| c.preview));
 
+        let tier1_mod_excludes: Vec<String> = mod_delta
+            .map(|m| m.dependencies.exclude.clone())
+            .unwrap_or_default();
+
         if let Some(sub_pom) = sub_poms.remove(&idx) {
             if tier1_release.is_none() && tier1_mod_release.is_none() {
                 if let Some(sub_rel) = sub_pom.release {
@@ -537,9 +635,6 @@ pub fn probe_workspace_with_options(
                 module.test_language_level = Some(LanguageLevel::new(test_rel, preview));
             }
 
-            let tier1_mod_excludes: Vec<String> = mod_delta
-                .map(|m| m.dependencies.exclude.clone())
-                .unwrap_or_default();
             attach_resolved_dependencies(
                 sub_pom.dependencies,
                 module,
@@ -551,6 +646,27 @@ pub fn probe_workspace_with_options(
             let preview = tier1_preview
                 .unwrap_or(manifest_meta.maven_preview || module.language_level.preview);
             module.test_language_level = Some(LanguageLevel::new(test_rel, preview));
+        }
+
+        let mut mod_deps = manifest_meta
+            .per_module_dependencies
+            .remove(&module.rel_path)
+            .unwrap_or_default();
+        if let Some(ws_deps) = manifest_meta.pending_workspace_deps.remove(&module.rel_path) {
+            mod_deps.extend(resolve_pending_workspace_deps(
+                ws_deps,
+                module.id,
+                &all_modules_snapshot,
+            ));
+        }
+        if !mod_deps.is_empty() {
+            attach_resolved_dependencies(
+                mod_deps,
+                module,
+                &maven_coords_to_module,
+                &tier1_mod_excludes,
+                &all_modules_snapshot,
+            );
         }
     }
 
@@ -582,162 +698,6 @@ pub fn probe_workspace_with_options(
     }
 }
 
-fn detect_build_specs(workspace_dir: &Path) -> Vec<DetectedBuildSpec> {
-    let candidates: &[(&str, BuildToolKind)] = &[
-        ("pom.xml", BuildToolKind::Maven),
-        ("build.gradle", BuildToolKind::Gradle),
-        ("build.gradle.kts", BuildToolKind::Gradle),
-        ("settings.gradle", BuildToolKind::Gradle),
-        ("settings.gradle.kts", BuildToolKind::Gradle),
-        // Ant and Apache Ivy pair together as BuildToolKind::Ant
-        ("build.xml", BuildToolKind::Ant),
-        ("ivy.xml", BuildToolKind::Ant),
-        ("ivysettings.xml", BuildToolKind::Ant),
-        ("MODULE.bazel", BuildToolKind::Bazel),
-        ("WORKSPACE", BuildToolKind::Bazel),
-        ("WORKSPACE.bazel", BuildToolKind::Bazel),
-        ("BUILD.bazel", BuildToolKind::Bazel),
-        ("build.mill", BuildToolKind::Mill),
-        ("build.sc", BuildToolKind::Mill),
-        ("build.sbt", BuildToolKind::Sbt),
-        ("elide.pkl", BuildToolKind::Elide),
-        ("elide.yaml", BuildToolKind::Elide),
-        ("jbang.properties", BuildToolKind::JBang),
-    ];
-
-    let mut specs = Vec::new();
-    for (file_name, kind) in candidates {
-        let path = workspace_dir.join(file_name);
-        if path.is_file() {
-            specs.push(DetectedBuildSpec {
-                kind: *kind,
-                manifest_path: path,
-            });
-        }
-    }
-    specs
-}
-
-#[derive(Default)]
-pub(super) struct ManifestMetadata {
-    pub(super) extra_source_dirs: Vec<(String, RootScope)>,
-    pub(super) extra_resource_dirs: Vec<String>,
-    pub(super) dependencies: Vec<ModuleDependency>,
-    pub(super) maven_group_id: Option<String>,
-    pub(super) maven_artifact_id: Option<String>,
-    pub(super) maven_properties: BTreeMap<String, String>,
-    pub(super) maven_managed_versions: BTreeMap<(String, String), String>,
-    pub(super) maven_release: Option<Release>,
-    pub(super) maven_test_release: Option<Release>,
-    pub(super) maven_preview: bool,
-}
-
-fn attach_resolved_dependencies(
-    deps: Vec<ModuleDependency>,
-    module: &mut ide::ModuleData,
-    maven_coords_to_module: &BTreeMap<(String, String), ModuleId>,
-    tier1_excludes: &[String],
-    all_modules_snapshot: &[ide::ModuleData],
-) {
-    for dep in deps {
-        let resolved = match &dep {
-            ModuleDependency::Maven {
-                group,
-                artifact,
-                scope,
-                ..
-            } => {
-                if let Some(&target_id) =
-                    maven_coords_to_module.get(&(group.clone(), artifact.clone()))
-                    && target_id != module.id
-                {
-                    ModuleDependency::Module {
-                        target: ModuleTarget::Workspace(target_id),
-                        scope: *scope,
-                        exported: false,
-                    }
-                } else {
-                    dep.clone()
-                }
-            }
-            _ => dep.clone(),
-        };
-        let excluded = tier1_excludes.iter().any(|f| {
-            dep.matches_filter(f, all_modules_snapshot)
-                || resolved.matches_filter(f, all_modules_snapshot)
-        });
-        if !excluded && !module.dependencies.contains(&resolved) {
-            module.dependencies.push(resolved);
-        }
-    }
-}
-
-fn introspect_manifests(
-    workspace_dir: &Path,
-    build_specs: &[DetectedBuildSpec],
-    maven_resolver: &mut MavenResolver,
-    version_specs: &mut Vec<DetectedVersionSpec>,
-) -> ManifestMetadata {
-    let mut meta = ManifestMetadata::default();
-    let mut ant_props: BTreeMap<String, String> = BTreeMap::new();
-    let mut ivy_contents: Vec<String> = Vec::new();
-
-    for spec in build_specs {
-        let file_name = spec
-            .manifest_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
-        let Ok(content) = fs::read_to_string(&spec.manifest_path) else {
-            continue;
-        };
-
-        match file_name {
-            "pom.xml" => {
-                introspect_maven_pom(
-                    &content,
-                    &spec.manifest_path,
-                    maven_resolver,
-                    version_specs,
-                    &mut meta,
-                );
-            }
-            "build.gradle" | "build.gradle.kts" => {
-                introspect_gradle_build(
-                    &content,
-                    file_name,
-                    &spec.manifest_path,
-                    version_specs,
-                    &mut meta,
-                );
-            }
-            "build.xml" => {
-                let props = introspect_ant_build_xml(
-                    workspace_dir,
-                    &content,
-                    &spec.manifest_path,
-                    version_specs,
-                    &mut meta,
-                );
-                for (k, v) in props {
-                    ant_props.entry(k).or_insert(v);
-                }
-            }
-            "ivy.xml" => {
-                ivy_contents.push(content);
-            }
-            _ => {}
-        }
-    }
-
-    // Process ivy.xml after build.xml so Ant properties (including <property file="..."/>) are shared.
-    for ivy_content in ivy_contents {
-        introspect_ivy_xml(&ivy_content, &ant_props, &mut meta);
-    }
-
-    meta
-}
-
 impl WorkspaceProbe {
     pub fn language_level_for_path(&self, file_path: &Path) -> LanguageLevel {
         let rel_path = file_path
@@ -748,39 +708,57 @@ impl WorkspaceProbe {
         if let Some(rel) = rel_path {
             let norm = normalize_rel_path(&rel.to_string_lossy());
 
-            if let Some((module, src)) = self.layout.enclosing_source_root(&norm) {
+            let base_level = if let Some((module, src)) = self.layout.enclosing_source_root(&norm) {
                 if let Some(rel) = src.release_override {
-                    return LanguageLevel::new(rel, module.language_level.preview);
-                }
-                if src.scope == RootScope::Test
+                    LanguageLevel::new(rel, module.language_level.preview)
+                } else if src.scope == RootScope::Test
                     && let Some(test_lvl) = module.test_language_level
                 {
-                    return test_lvl;
+                    test_lvl
+                } else {
+                    module.language_level
                 }
-                return module.language_level;
-            }
+            } else {
+                let best_module = self
+                    .layout
+                    .modules
+                    .iter()
+                    .filter(|module| is_path_within(&norm, &module.rel_path))
+                    .max_by_key(|module| {
+                        if module.rel_path == "." {
+                            0
+                        } else {
+                            module.rel_path.len()
+                        }
+                    });
 
-            let best_module = self
-                .layout
-                .modules
-                .iter()
-                .filter(|module| is_path_within(&norm, &module.rel_path))
-                .max_by_key(|module| {
-                    if module.rel_path == "." {
-                        0
+                if let Some(module) = best_module {
+                    if RootScope::from_path(&norm) == RootScope::Test
+                        && let Some(test_lvl) = module.test_language_level
+                    {
+                        test_lvl
                     } else {
-                        module.rel_path.len()
+                        module.language_level
                     }
-                });
-
-            if let Some(module) = best_module {
-                if RootScope::from_path(&norm) == RootScope::Test
-                    && let Some(test_lvl) = module.test_language_level
-                {
-                    return test_lvl;
+                } else {
+                    self.resolved_level
                 }
-                return module.language_level;
+            };
+
+            if let Some(text) = self.file_contents.get(&norm) {
+                let shebang = parse_shebang_level(text);
+                let (jbang_rel, jbang_prev) = parse_jbang_directives(text);
+                if shebang.is_some() || jbang_rel.is_some() || jbang_prev {
+                    let release = shebang
+                        .map(|l| l.release)
+                        .or(jbang_rel)
+                        .unwrap_or(base_level.release);
+                    let preview =
+                        shebang.is_some_and(|l| l.preview) || jbang_prev || base_level.preview;
+                    return LanguageLevel::new(release, preview);
+                }
             }
+            return base_level;
         }
         self.resolved_level
     }

@@ -60,7 +60,8 @@ pub use symbols::{
 };
 pub use syntax::{
     LanguageLevel, LexErrorKind, Parse, Release, SyntaxError, SyntaxErrorKind, SyntaxNode,
-    TextRange, TextSize, parse_shebang_level,
+    TextRange, TextSize, parse_javac_options, parse_jbang_comment_directive,
+    parse_jbang_directives, parse_release_str, parse_shebang_level,
 };
 pub use ty::{
     Nullability, PrimitiveType, Substitution, Ty, TypeArg, WildcardBound, apply_nullness_scope,

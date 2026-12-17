@@ -34,8 +34,8 @@ pub use hir::{
     Release, ResourceRoot, RootScope, SmolStr, SourceRoot, SyntaxError, SyntaxErrorKind,
     TypeKind, Visibility, WorkspaceDelta, WorkspaceLayout, ast_id_from_u32, ast_id_to_u32,
     infer_workspace_layout_from_sources, is_path_within, mrjar_release_from_path,
-    normalize_rel_path, parse_class_bytes, parse_manifest_multi_release, parse_shebang_level,
-    select_mrjar_entries,
+    normalize_rel_path, parse_class_bytes, parse_javac_options, parse_jbang_directives,
+    parse_manifest_multi_release, parse_release_str, parse_shebang_level, select_mrjar_entries,
 };
 pub use hover::{HoverResult, hover};
 pub use navigation::{

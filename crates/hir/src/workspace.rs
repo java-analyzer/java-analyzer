@@ -535,16 +535,20 @@ pub struct FileHeader {
     pub package_range: Option<TextRange>,
     pub module: Option<ModuleHeader>,
     pub shebang_level: Option<LanguageLevel>,
+    pub jbang_release: Option<Release>,
+    pub jbang_preview: bool,
     pub jbang_deps: Vec<String>,
 }
 
-/// Extracts package, module, shebang `--source`/`--release`, and `//DEPS` metadata from a
-/// file's [`SyntaxNode`] root.
+/// Extracts package, module, shebang `--source`/`--release`, and JBang (`//JAVA`,
+/// `//JAVAC_OPTIONS`, `//DEPS`) metadata from a file's [`SyntaxNode`] root.
 pub fn extract_file_header(root: &SyntaxNode) -> FileHeader {
     let mut package = None;
     let mut package_range = None;
     let mut module = None;
     let mut shebang_level = None;
+    let mut jbang_release = None;
+    let mut jbang_preview = false;
     let mut jbang_deps = Vec::new();
 
     for token in root.children_with_tokens().filter_map(|e| e.into_token()) {
@@ -560,6 +564,12 @@ pub fn extract_file_header(root: &SyntaxNode) -> FileHeader {
                             jbang_deps.push(coord.to_string());
                         }
                     }
+                } else {
+                    let (rel, prev) = syntax::parse_jbang_comment_directive(body);
+                    if jbang_release.is_none() {
+                        jbang_release = rel;
+                    }
+                    jbang_preview |= prev;
                 }
             }
             _ => {}
@@ -586,6 +596,8 @@ pub fn extract_file_header(root: &SyntaxNode) -> FileHeader {
         package_range,
         module,
         shebang_level,
+        jbang_release,
+        jbang_preview,
         jbang_deps,
     }
 }
@@ -836,7 +848,7 @@ pub fn infer_workspace_layout(
     }
 
     let mut parsed_files = Vec::new();
-    let mut shebang_levels = BTreeMap::new();
+    let mut file_directive_levels: BTreeMap<FileId, (Option<Release>, bool)> = BTreeMap::new();
     let mut file_levels = BTreeMap::new();
 
     for &(id, raw_path, root) in files {
@@ -847,10 +859,15 @@ pub fn infer_workspace_layout(
         let dir = parent_dir(&path);
         let name = file_name(&path).to_string();
         let header = extract_file_header(root);
-        if let Some(shebang) = header.shebang_level {
-            shebang_levels.insert(id, shebang);
+        let dir_rel = header.shebang_level.map(|l| l.release).or(header.jbang_release);
+        let dir_prev = header.shebang_level.is_some_and(|l| l.preview) || header.jbang_preview;
+        if dir_rel.is_some() || dir_prev {
+            file_directive_levels.insert(id, (dir_rel, dir_prev));
         }
-        let level = header.shebang_level.unwrap_or(default_level);
+        let level = LanguageLevel::new(
+            dir_rel.unwrap_or(default_level.release),
+            dir_prev || default_level.preview,
+        );
         file_levels.insert(id, level);
         parsed_files.push(ParsedFile {
             id,
@@ -1251,7 +1268,13 @@ pub fn infer_workspace_layout(
                 module.language_level
             };
             for &fid in &src.files {
-                let eff = shebang_levels.get(&fid).copied().unwrap_or(root_level);
+                let eff = match file_directive_levels.get(&fid) {
+                    Some(&(rel, prev)) => LanguageLevel::new(
+                        rel.unwrap_or(root_level.release),
+                        prev || root_level.preview,
+                    ),
+                    None => root_level,
+                };
                 file_levels.insert(fid, eff);
             }
         }
@@ -1945,5 +1968,24 @@ mod tests {
             .unwrap();
         assert_eq!(custom_src.scope, RootScope::Test);
         assert_eq!(custom_src.files, vec![FileId(2)]);
+    }
+
+    #[test]
+    fn jbang_java_and_javac_options_set_per_file_language_level() {
+        let script_a = parse_tree("//JAVA 21+\n//JAVAC_OPTIONS --enable-preview\nvoid main() {}\n");
+        let script_b = parse_tree("//JAVAC_OPTIONS --release 17\npublic class ScriptB {}\n");
+        let files = [
+            (FileId(1), "ScriptA.java", &script_a),
+            (FileId(2), "ScriptB.java", &script_b),
+        ];
+        let layout = infer_workspace_layout(&files, &[], LanguageLevel::latest(), &WorkspaceDelta::default());
+        assert_eq!(
+            layout.file_levels.get(&FileId(1)),
+            Some(&LanguageLevel::new(Release::JAVA_21, true))
+        );
+        assert_eq!(
+            layout.file_levels.get(&FileId(2)),
+            Some(&LanguageLevel::new(Release::JAVA_17, false))
+        );
     }
 }

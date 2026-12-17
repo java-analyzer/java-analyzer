@@ -115,35 +115,8 @@ pub(super) fn detect_version_specs(workspace_dir: &Path) -> Vec<DetectedVersionS
     specs
 }
 
-fn release_from_u16(n: u16) -> Option<Release> {
-    if (8..=27).contains(&n) {
-        Some(Release::new(n))
-    } else {
-        None
-    }
-}
-
 pub fn parse_version_string(raw: &str) -> Option<Release> {
-    let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Some(rest) = trimmed.strip_prefix("1.") {
-        let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        let n: u16 = num_str.parse().ok()?;
-        return release_from_u16(n);
-    }
-    // Skip vendor prefix like `temurin-21.0.2` or `openjdk-17`
-    let digit_start = trimmed.find(|c: char| c.is_ascii_digit())?;
-    let after = &trimmed[digit_start..];
-    if let Some(rest) = after.strip_prefix("1.") {
-        let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        let n: u16 = num_str.parse().ok()?;
-        return release_from_u16(n);
-    }
-    let num_str: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let n: u16 = num_str.parse().ok()?;
-    release_from_u16(n)
+    ide::parse_release_str(raw)
 }
 
 // ---- External Spec Reconciliation ----
