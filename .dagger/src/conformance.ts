@@ -1,7 +1,7 @@
 /**
  * Parser conformance, diagnostic conformance, and unified CONFORMANCE.md assembly.
  */
-import { dag, Directory, File } from "@dagger.io/dagger"
+import { dag, Directory, File, Secret } from "@dagger.io/dagger"
 import {
   IMAGES,
   JDK_RELEASES,
@@ -10,6 +10,7 @@ import {
 } from "./config.js"
 import {
   detectArchiveTopLines,
+  fetchArchive,
   mapWithConcurrency,
   parseJdkSelector,
   resolveGithubBranchShas,
@@ -20,7 +21,7 @@ import { WorkspaceChecks } from "./toolchains.js"
 
 const PREVIEW_VARIANT_MODES = new Set(["auto", "all", "none"])
 
-function evaluatePinnedCorpora(xtaskBin: File): File {
+function evaluatePinnedCorpora(xtaskBin: File, githubToken?: Secret): File {
   let container = dag
     .container()
     .from(IMAGES.debianSlim)
@@ -30,7 +31,10 @@ function evaluatePinnedCorpora(xtaskBin: File): File {
   const validArgs: string[] = []
   for (const corpus of PINNED_CORPORA) {
     const archivePath = `/tmp/archive-${corpus.id}.tar.gz`
-    container = container.withMountedFile(archivePath, dag.http(corpus.url))
+    container = container.withMountedFile(
+      archivePath,
+      fetchArchive(corpus.url, githubToken),
+    )
     unpackLines.push(
       `mkdir -p "/stage/${corpus.id}-tmp"`,
       ...detectArchiveTopLines(archivePath, corpus.id),
@@ -54,6 +58,7 @@ function evaluateJdkRelease(
   xtaskBin: File,
   entry: JdkReleaseEntry,
   includePreview: boolean,
+  githubToken?: Secret,
 ): Promise<File> {
   const archiveUrl = `https://github.com/${entry.repo}/archive/refs/tags/${entry.tag}.tar.gz`
   const previewSubdir = includePreview ? entry.langtoolsSubdir : undefined
@@ -91,7 +96,7 @@ function evaluateJdkRelease(
     .container()
     .from(IMAGES.debianSlim)
     .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
-    .withMountedFile("/tmp/archive.tar.gz", dag.http(archiveUrl))
+    .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
     .withExec(["sh", "-ec", script])
     .file("/out/report.json")
     .sync()
@@ -130,6 +135,7 @@ export async function runParserConformance(
   jdkSpec: string,
   previewVariants = "auto",
   includePinned = true,
+  githubToken?: Secret,
 ): Promise<Directory> {
   const previewMode = previewVariants.trim() || "auto"
   if (!PREVIEW_VARIANT_MODES.has(previewMode)) {
@@ -140,14 +146,19 @@ export async function runParserConformance(
 
   const entries = parseJdkSelector(jdkSpec, "latest")
   const pinnedPromise = includePinned
-    ? evaluatePinnedCorpora(xtaskBin).sync()
+    ? evaluatePinnedCorpora(xtaskBin, githubToken).sync()
     : undefined
-  const jdkShards = await mapWithConcurrency(entries, 4, async (entry) => {
+  const jdkShards = await mapWithConcurrency(entries, 2, async (entry) => {
     const includePreview =
       previewMode !== "none" &&
       Boolean(entry.langtoolsSubdir) &&
       (previewMode === "all" || entry.release >= 12)
-    const file = await evaluateJdkRelease(xtaskBin, entry, includePreview)
+    const file = await evaluateJdkRelease(
+      xtaskBin,
+      entry,
+      includePreview,
+      githubToken,
+    )
     return { id: `jdk-${entry.release}`, file }
   })
   const shards = pinnedPromise
@@ -177,6 +188,7 @@ export async function mergeParserShardDirectory(
 export async function runExperimentalConformance(
   xtaskBin: File,
   targetsSpec: string,
+  githubToken?: Secret,
 ): Promise<Directory> {
   const targets = selectExperimentalTargets(targetsSpec)
   const shas = await resolveGithubBranchShas(targets)
@@ -201,7 +213,7 @@ export async function runExperimentalConformance(
       .container()
       .from(IMAGES.debianSlim)
       .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
-      .withMountedFile("/tmp/archive.tar.gz", dag.http(archiveUrl))
+      .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
       .withExec(["sh", "-ec", script])
       .file("/out/report.json")
       .sync()
@@ -216,6 +228,7 @@ export async function runDiagConformance(
   xtaskBin: File,
   phase: string,
   jdkSpec: string,
+  githubToken?: Secret,
 ): Promise<File> {
   const jdkTag = await resolveJdkTag(jdkSpec)
   const entry = JDK_RELEASES.find((r) => r.tag === jdkTag)
@@ -237,7 +250,7 @@ export async function runDiagConformance(
     .container()
     .from(IMAGES.debianSlim)
     .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
-    .withMountedFile("/tmp/archive.tar.gz", dag.http(archiveUrl))
+    .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
     .withExec(["sh", "-ec", script, "--", selectedPhase])
     .file("/out/diagnostics.json")
 }

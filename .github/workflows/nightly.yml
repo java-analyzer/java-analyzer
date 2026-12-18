@@ -106,19 +106,19 @@ jobs:
       matrix:
         include:
           - shard: parser-jdk-8-14
-            dagger_args: conformance --jdk-spec=8..14 --include-pinned=true --xtask-bin=target/release-bins/xtask export --path=target/shard-raw
+            dagger_args: conformance --jdk-spec=8..14 --include-pinned=true --xtask-bin=target/release-bins/xtask --github-token=env://GITHUB_TOKEN export --path=target/shard-raw
             stage_cmd: cp target/shard-raw/report.json target/shard-out/01-parser-jdk-8-14.json
           - shard: parser-jdk-15-21
-            dagger_args: conformance --jdk-spec=15..21 --include-pinned=false --xtask-bin=target/release-bins/xtask export --path=target/shard-raw
+            dagger_args: conformance --jdk-spec=15..21 --include-pinned=false --xtask-bin=target/release-bins/xtask --github-token=env://GITHUB_TOKEN export --path=target/shard-raw
             stage_cmd: cp target/shard-raw/report.json target/shard-out/02-parser-jdk-15-21.json
           - shard: parser-jdk-22-27
-            dagger_args: conformance --jdk-spec=22..27 --include-pinned=false --xtask-bin=target/release-bins/xtask export --path=target/shard-raw
+            dagger_args: conformance --jdk-spec=22..27 --include-pinned=false --xtask-bin=target/release-bins/xtask --github-token=env://GITHUB_TOKEN export --path=target/shard-raw
             stage_cmd: cp target/shard-raw/report.json target/shard-out/03-parser-jdk-22-27.json
           - shard: workspace-corpus
-            dagger_args: workspace-corpus --java-analyzer-bin=target/release-bins/java-analyzer export --path=target/shard-out
+            dagger_args: workspace-corpus --java-analyzer-bin=target/release-bins/java-analyzer --github-token=env://GITHUB_TOKEN export --path=target/shard-out
             stage_cmd: 'true'
           - shard: checks-and-diag
-            dagger_args: checks-and-diag --phase=syntax --jdk-spec=latest --xtask-bin=target/release-bins/xtask export --path=target/shard-out
+            dagger_args: checks-and-diag --phase=syntax --jdk-spec=latest --xtask-bin=target/release-bins/xtask --github-token=env://GITHUB_TOKEN export --path=target/shard-out
             stage_cmd: 'true'
     steps:
       - uses: actions/checkout@v4
@@ -133,6 +133,7 @@ jobs:
         uses: dagger/dagger-for-github@v8.4.1
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max,scope=conformance-${{ matrix.shard }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           version: 'v0.21.12'
           verb: call

@@ -1,7 +1,7 @@
 /**
  * Content-addressed Java corpus fetching, extraction, and workspace-corpus inspection.
  */
-import { dag, Directory, File } from "@dagger.io/dagger"
+import { dag, Directory, File, Secret } from "@dagger.io/dagger"
 import {
   EXPERIMENTAL_TARGETS,
   ExperimentalTarget,
@@ -14,6 +14,45 @@ import {
 
 function currentUtcDay(): string {
   return new Date().toISOString().slice(0, 10)
+}
+
+const GITHUB_ARCHIVE_RE =
+  /^https:\/\/github\.com\/([^/]+\/[^/]+)\/archive\/(.+)\.tar\.gz$/
+
+/**
+ * Fetches a `.tar.gz` archive with `curl` retry/backoff on 429/5xx, using the
+ * authenticated GitHub API tarball endpoint when `githubToken` is provided.
+ */
+export function fetchArchive(url: string, githubToken?: Secret): File {
+  const base = dag
+    .container()
+    .from(IMAGES.alpine)
+    .withExec(["apk", "add", "--no-cache", "curl"])
+
+  const match = GITHUB_ARCHIVE_RE.exec(url)
+  if (githubToken && match) {
+    const apiUrl = `https://api.github.com/repos/${match[1]}/tarball/${match[2]}`
+    return base
+      .withSecretVariable("GITHUB_TOKEN", githubToken)
+      .withExec([
+        "sh",
+        "-ec",
+        'mkdir -p /out && curl -fsSL --retry 8 --retry-delay 10 --retry-max-time 300 -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" -o /out/archive.tar.gz "$1"',
+        "--",
+        apiUrl,
+      ])
+      .file("/out/archive.tar.gz")
+  }
+
+  return base
+    .withExec([
+      "sh",
+      "-ec",
+      'mkdir -p /out && curl -fsSL --retry 8 --retry-delay 10 --retry-max-time 300 -o /out/archive.tar.gz "$1"',
+      "--",
+      url,
+    ])
+    .file("/out/archive.tar.gz")
 }
 
 export async function mapWithConcurrency<T, R>(
@@ -274,6 +313,7 @@ export async function resolveGithubBranchShas(
 export async function runWorkspaceCorpus(
   javaAnalyzerBin: File,
   reposFilter: string,
+  githubToken?: Secret,
 ): Promise<Directory> {
   const selected = selectWorkspaceRepos(reposFilter)
   const headShas = await resolveGithubHeadShas(selected)
@@ -290,7 +330,7 @@ export async function runWorkspaceCorpus(
     "rm -rf /stage",
   ].join("\n")
 
-  const inspections = await mapWithConcurrency(selected, 4, async (repo) => {
+  const inspections = await mapWithConcurrency(selected, 3, async (repo) => {
     const sha = headShas.get(repo.id)
     const archiveUrl = sha
       ? `https://github.com/${repo.slug}/archive/${sha}.tar.gz`
@@ -302,7 +342,7 @@ export async function runWorkspaceCorpus(
       .withFile("/usr/local/bin/java-analyzer", javaAnalyzerBin, {
         permissions: 0o755,
       })
-      .withMountedFile("/tmp/archive.tar.gz", dag.http(archiveUrl))
+      .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
       .withExec(["sh", "-ec", inspectScript])
       .directory("/out")
       .sync()

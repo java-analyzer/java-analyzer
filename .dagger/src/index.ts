@@ -10,6 +10,7 @@ import {
   File,
   func,
   object,
+  Secret,
 } from "@dagger.io/dagger"
 import {
   assembleConformanceReport,
@@ -134,9 +135,16 @@ export class JavaAnalyzer {
     previewVariants = "auto",
     includePinned = true,
     xtaskBin?: File,
+    githubToken?: Secret,
   ): Promise<Directory> {
     const xtask = xtaskBin ?? (await buildReleaseBins(source)).xtask
-    return runParserConformance(xtask, jdkSpec, previewVariants, includePinned)
+    return runParserConformance(
+      xtask,
+      jdkSpec,
+      previewVariants,
+      includePinned,
+      githubToken,
+    )
   }
 
   /**
@@ -147,9 +155,10 @@ export class JavaAnalyzer {
     @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
     source: Directory,
     targets = "all",
+    githubToken?: Secret,
   ): Promise<Directory> {
     const bins = await buildReleaseBins(source)
-    return runExperimentalConformance(bins.xtask, targets)
+    return runExperimentalConformance(bins.xtask, targets, githubToken)
   }
 
   /**
@@ -162,9 +171,10 @@ export class JavaAnalyzer {
     phase = "syntax",
     jdkSpec = "latest",
     xtaskBin?: File,
+    githubToken?: Secret,
   ): Promise<File> {
     const xtask = xtaskBin ?? (await buildReleaseBins(source)).xtask
-    return runDiagConformance(xtask, phase, jdkSpec)
+    return runDiagConformance(xtask, phase, jdkSpec, githubToken)
   }
 
   /**
@@ -176,9 +186,10 @@ export class JavaAnalyzer {
     source: Directory,
     repos = "",
     javaAnalyzerBin?: File,
+    githubToken?: Secret,
   ): Promise<Directory> {
     const bin = javaAnalyzerBin ?? (await buildReleaseBins(source)).javaAnalyzer
-    return runWorkspaceCorpus(bin, repos)
+    return runWorkspaceCorpus(bin, repos, githubToken)
   }
 
   /**
@@ -191,13 +202,16 @@ export class JavaAnalyzer {
     phase = "syntax",
     jdkSpec = "latest",
     xtaskBin?: File,
+    githubToken?: Secret,
   ): Promise<Directory> {
     const xtaskPromise = xtaskBin
       ? Promise.resolve(xtaskBin)
       : buildReleaseBins(source).then((b) => b.xtask)
     const [checks, diagnosticsFile] = await Promise.all([
       captureClippyAndTests(source),
-      xtaskPromise.then((xtask) => runDiagConformance(xtask, phase, jdkSpec)),
+      xtaskPromise.then((xtask) =>
+        runDiagConformance(xtask, phase, jdkSpec, githubToken),
+      ),
     ])
     return dag
       .directory()
@@ -251,6 +265,7 @@ export class JavaAnalyzer {
     revision = "unknown",
     jdkSpec = "all",
     previewVariants = "auto",
+    githubToken?: Secret,
   ): Promise<Directory> {
     const rustSource = source.withoutFile("CONFORMANCE.md")
     const bins = await buildReleaseBins(rustSource)
@@ -258,9 +273,15 @@ export class JavaAnalyzer {
     const [checks, conformanceDir, diagnosticsFile, workspaceCorpusDir] =
       await Promise.all([
         captureClippyAndTests(rustSource),
-        runParserConformance(bins.xtask, jdkSpec, previewVariants),
-        runDiagConformance(bins.xtask, "syntax", "latest"),
-        runWorkspaceCorpus(bins.javaAnalyzer, ""),
+        runParserConformance(
+          bins.xtask,
+          jdkSpec,
+          previewVariants,
+          true,
+          githubToken,
+        ),
+        runDiagConformance(bins.xtask, "syntax", "latest", githubToken),
+        runWorkspaceCorpus(bins.javaAnalyzer, "", githubToken),
       ])
 
     return assembleConformanceReport({
