@@ -4,6 +4,9 @@ mod diagnostics;
 mod document_symbols;
 mod hover;
 mod navigation;
+mod references;
+mod rename;
+mod workspace_symbols;
 pub mod diag_snapshot;
 #[cfg(test)]
 mod tests;
@@ -43,7 +46,14 @@ pub use navigation::{
     goto_type_definition, prepare_type_hierarchy, type_hierarchy_subtypes,
     type_hierarchy_supertypes,
 };
+pub use references::{
+    DocumentHighlight, HighlightKind, ReferenceLocation, document_highlights, find_references,
+};
+pub use rename::{
+    FileRename, PrepareRenameResult, RenameError, WorkspaceChange, prepare_rename, rename,
+};
 pub use syntax::TextRange;
+pub use workspace_symbols::{WorkspaceSymbol, workspace_symbols};
 
 #[derive(Default)]
 pub struct AnalysisHost {
@@ -161,6 +171,48 @@ impl Analysis {
 
     pub fn document_symbols(&self, file_id: FileId) -> Cancellable<Vec<StructureNode>> {
         hir::catch_cancelled(|| document_symbols(&self.db, file_id))
+    }
+
+    pub fn find_references(
+        &self,
+        file_id: FileId,
+        offset: u32,
+        include_declaration: bool,
+    ) -> Cancellable<Vec<ReferenceLocation>> {
+        hir::catch_cancelled(|| find_references(&self.db, file_id, offset, include_declaration))
+    }
+
+    pub fn document_highlights(
+        &self,
+        file_id: FileId,
+        offset: u32,
+    ) -> Cancellable<Vec<DocumentHighlight>> {
+        hir::catch_cancelled(|| document_highlights(&self.db, file_id, offset))
+    }
+
+    pub fn workspace_symbols(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Cancellable<Vec<WorkspaceSymbol>> {
+        hir::catch_cancelled(|| workspace_symbols(&self.db, query, limit))
+    }
+
+    pub fn prepare_rename(
+        &self,
+        file_id: FileId,
+        offset: u32,
+    ) -> Cancellable<Result<PrepareRenameResult, RenameError>> {
+        hir::catch_cancelled(|| prepare_rename(&self.db, file_id, offset))
+    }
+
+    pub fn rename(
+        &self,
+        file_id: FileId,
+        offset: u32,
+        new_name: &str,
+    ) -> Cancellable<Result<WorkspaceChange, RenameError>> {
+        hir::catch_cancelled(|| rename(&self.db, file_id, offset, new_name))
     }
 
     pub fn diagnostics(&self, file_id: FileId) -> Cancellable<Vec<Diagnostic>> {
