@@ -525,7 +525,7 @@ where
     first_match.map(CallableMatch::Fallback)
 }
 
-fn lookup_constructor_on_type(
+pub(super) fn lookup_constructor_on_type(
     ctx: ResolveCtx<'_>,
     ty: &TypeRefTarget,
     arg_count: Option<usize>,
@@ -635,6 +635,40 @@ pub(crate) fn resolve_super_target_type(ctx: ResolveCtx<'_>, super_expr: &Syntax
     None
 }
 
+pub(crate) fn resolve_constructor_call_on_type(
+    ctx: ResolveCtx<'_>,
+    ty_target: &TypeRefTarget,
+    call_or_new_expr: &SyntaxNode,
+) -> Option<ResolvedTarget> {
+    let arg_nodes: Vec<SyntaxNode> = call_or_new_expr
+        .children()
+        .find(|n| n.kind() == ARG_LIST)
+        .map(|al| al.children().collect())
+        .unwrap_or_default();
+    let target_fqn = ty_target.qualified_name(ctx.db, ctx.file_tree);
+    let arg_tys: Vec<Ty> = arg_nodes
+        .iter()
+        .map(|n| {
+            if matches!(n.kind(), LAMBDA_EXPR | METHOD_REF_EXPR) {
+                Ty::Unknown
+            } else {
+                infer_expr_ty(ctx.db, ctx.file_id, n, None)
+            }
+        })
+        .collect();
+    let ctors = collect_constructor_candidates(ctx, &target_fqn, arg_nodes.len());
+    if let Some(best) = select_best_callable_candidate_in_scope(
+        ctx.db,
+        ctx.scope,
+        ctors,
+        &arg_tys,
+        Some(&arg_nodes),
+    ) {
+        return Some(best.target);
+    }
+    lookup_constructor_on_type(ctx, ty_target, Some(arg_nodes.len()))
+}
+
 pub(super) fn resolve_super_expr_target(
     ctx: ResolveCtx<'_>,
     super_expr: &SyntaxNode,
@@ -645,38 +679,28 @@ pub(super) fn resolve_super_expr_target(
                 .next()
                 .is_some_and(|c| c.text_range() == super_expr.text_range())
     }) {
-        let arg_nodes: Vec<SyntaxNode> = call_expr
-            .children()
-            .find(|n| n.kind() == ARG_LIST)
-            .map(|al| al.children().collect())
-            .unwrap_or_default();
         let super_ty = resolve_super_target_type(ctx, super_expr)?;
-        let super_fqn = super_ty.qualified_name(ctx.db, ctx.file_tree);
-        let arg_tys: Vec<Ty> = arg_nodes
-            .iter()
-            .map(|n| {
-                if matches!(n.kind(), LAMBDA_EXPR | METHOD_REF_EXPR) {
-                    Ty::Unknown
-                } else {
-                    infer_expr_ty(ctx.db, ctx.file_id, n, None)
-                }
-            })
-            .collect();
-        let ctors = collect_constructor_candidates(ctx, &super_fqn, arg_nodes.len());
-        if let Some(best) = select_best_callable_candidate_in_scope(
-            ctx.db,
-            ctx.scope,
-            ctors,
-            &arg_tys,
-            Some(&arg_nodes),
-        ) {
-            return Some(best.target);
-        }
-        return lookup_constructor_on_type(ctx, &super_ty, Some(arg_nodes.len()))
+        return resolve_constructor_call_on_type(ctx, &super_ty, &call_expr)
             .or_else(|| Some(ResolvedTarget::from(super_ty)));
     }
 
     resolve_super_target_type(ctx, super_expr).map(ResolvedTarget::from)
+}
+
+pub(super) fn resolve_this_expr_target(
+    ctx: ResolveCtx<'_>,
+    this_expr: &SyntaxNode,
+) -> Option<ResolvedTarget> {
+    let call_expr = this_expr.parent().filter(|p| {
+        p.kind() == CALL_EXPR
+            && p.children()
+                .next()
+                .is_some_and(|c| c.text_range() == this_expr.text_range())
+    })?;
+    let this_ty = enclosing_type_targets(ctx.file_id, ctx.file_tree, ctx.ast_id_map, this_expr)
+        .into_iter()
+        .next()?;
+    resolve_constructor_call_on_type(ctx, &this_ty, &call_expr)
 }
 
 // ---- Receiver type resolution ----

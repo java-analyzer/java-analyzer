@@ -7,7 +7,7 @@ mod overload;
 
 use smol_str::SmolStr;
 use syntax::{
-    SyntaxNode, TextRange, TextSize,
+    SyntaxNode, SyntaxToken, TextRange, TextSize,
     ext::{
         collapsed_text, has_direct_token, is_type_node, path_segments, type_text_with_dims,
     },
@@ -51,9 +51,11 @@ use lexical::{
     lookup_type_by_fqn, resolve_via_static_imports,
 };
 use member::{
-    CallableQuery, lookup_member_on_type, lookup_method_across_hierarchy,
-    lookup_method_or_member, lookup_non_method_member_or_nested_with_supers, resolve_expr_type,
-    resolve_super_expr_target, select_callable_from_tree, target_to_type_ref, type_ref_from_fqn,
+    CallableQuery, lookup_constructor_on_type, lookup_member_on_type,
+    lookup_method_across_hierarchy, lookup_method_or_member,
+    lookup_non_method_member_or_nested_with_supers, resolve_constructor_call_on_type,
+    resolve_expr_type, resolve_super_expr_target, resolve_this_expr_target,
+    select_callable_from_tree, target_to_type_ref, type_ref_from_fqn,
 };
 
 /// Kind of a resolved Java symbol.
@@ -673,12 +675,19 @@ fn unwrap_ty_to_target(ctx: ResolveCtx<'_>, ty: &Ty) -> Option<TypeRefTarget> {
     None
 }
 
-fn resolve_target_at_offset(
+pub(crate) fn resolve_target_at_offset(
     ctx: ResolveCtx<'_>,
     root: &SyntaxNode,
     offset_size: TextSize,
 ) -> Option<ResolvedTarget> {
     let token = root.token_at_offset(offset_size).right_biased()?;
+    resolve_target_at_token(ctx, &token)
+}
+
+pub(crate) fn resolve_target_at_token(
+    ctx: ResolveCtx<'_>,
+    token: &SyntaxToken,
+) -> Option<ResolvedTarget> {
     let parent = token.parent()?;
     match token.kind() {
         IDENT => match parent.kind() {
@@ -687,8 +696,50 @@ fn resolve_target_at_offset(
             _ => None,
         },
         SUPER_KW if parent.kind() == SUPER_EXPR => resolve_super_expr_target(ctx, &parent),
+        THIS_KW if parent.kind() == THIS_EXPR => resolve_this_expr_target(ctx, &parent),
+        NEW_KW if parent.kind() == METHOD_REF_EXPR => {
+            resolve_method_ref_constructor(ctx, &parent)
+        }
         _ => None,
     }
+}
+
+pub(crate) fn resolve_new_expr_constructor(
+    ctx: ResolveCtx<'_>,
+    new_expr: &SyntaxNode,
+) -> Option<ResolvedTarget> {
+    if new_expr.kind() != NEW_EXPR || !new_expr.children().any(|n| n.kind() == ARG_LIST) {
+        return None;
+    }
+    let ty = resolve_expr_type(ctx, new_expr, 0)?;
+    resolve_constructor_call_on_type(ctx, &ty, new_expr)
+}
+
+pub(crate) fn resolve_method_ref_constructor(
+    ctx: ResolveCtx<'_>,
+    method_ref: &SyntaxNode,
+) -> Option<ResolvedTarget> {
+    if method_ref.kind() != METHOD_REF_EXPR || !has_direct_token(method_ref, NEW_KW) {
+        return None;
+    }
+    if let Some(found) = infer::resolve_method_ref_target_with_context(ctx.db, ctx.file_id, method_ref)
+    {
+        return Some(found);
+    }
+    let qualifier = method_ref.children().next()?;
+    let qual_ty = if qualifier.kind() == PATH_TYPE {
+        let segs = path_segments(&qualifier);
+        let seg_refs: Vec<&str> = segs.iter().map(String::as_str).collect();
+        match resolve_type_segments(ctx, &qualifier, &seg_refs)? {
+            ResolvedTarget::IndexedType(fid, tid) => TypeRefTarget::Indexed(fid, tid),
+            ResolvedTarget::LocalType(ty) => TypeRefTarget::Local(Box::new(ty)),
+            ResolvedTarget::BinaryType(fqn) => TypeRefTarget::Binary(fqn),
+            _ => return None,
+        }
+    } else {
+        resolve_expr_type(ctx, &qualifier, 0)?
+    };
+    lookup_constructor_on_type(ctx, &qual_ty, None)
 }
 
 pub(super) fn local_symbol_from_node(

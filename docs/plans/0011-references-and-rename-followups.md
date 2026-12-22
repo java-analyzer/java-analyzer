@@ -15,3 +15,5 @@ Tracked per `AGENTS.md` Rule 5 and paired with [Spec 0011](../specs/0011-referen
    - Optional previewed rename of symbol occurrences inside Javadoc `{@link ...}`, comments, and string literals.
 5. **Library Symbols in `workspace/symbol`:**
    - Support searching `ClasspathIndex` binary types/members (e.g., via a `#` query prefix or workspace setting) alongside workspace source symbols.
+6. **Post-Edit Rename Refactoring Code Action (IntelliJ-style In-Place Rename):**
+   - When the user manually renames an identifier at its declaration site in-editor (leaving stale references to the old name), detect the prior symbol identity from the preceding revision/snapshot and offer a `textDocument/codeAction` quick-fix (`Rename usages of 'oldName' to 'newName'`) that updates all matching use sites across the workspace.

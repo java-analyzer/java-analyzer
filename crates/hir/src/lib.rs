@@ -6,6 +6,7 @@ pub(crate) mod infer;
 pub(crate) mod item_tree;
 pub(crate) mod resolve;
 pub(crate) mod scope;
+pub(crate) mod search;
 pub(crate) mod symbols;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_fixture;
@@ -50,6 +51,11 @@ pub use resolve::{
     resolve_type_of_symbol_at_offset,
 };
 pub use scope::{VisibleScope, VisibleTypeOrigin};
+pub use search::{
+    ReferenceAccess, ReferenceMatch, SearchTarget, WorkspaceSymbolMatch, check_rename_collision,
+    document_highlights, find_references, is_top_level_public_type, method_override_root_is_binary,
+    search_target_at_offset, type_constructor_focus_ranges, workspace_symbols,
+};
 pub use smol_str::SmolStr;
 pub use symbols::{
     FileOrigin, FileSymbols, ImportDecl, ImportKind, MemberKind, MemberSymbol, ModuleGraphData,
