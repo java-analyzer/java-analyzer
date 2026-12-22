@@ -16,7 +16,10 @@ use lsp_types::{
     DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse,
     Hover, HoverParams,
 };
-use lsp_types::{DiagnosticSeverity, InitializeParams, PublishDiagnosticsParams, Uri};
+use lsp_types::{
+    DiagnosticSeverity, FileRename as LspFileRename, InitializeParams, PublishDiagnosticsParams,
+    ResourceOperationKind, Uri,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -49,6 +52,22 @@ impl CompletionClientCaps {
     }
 }
 
+pub(super) fn supports_rename_resource_op(params: &InitializeParams) -> bool {
+    let Some(edit) = params
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|w| w.workspace_edit.as_ref())
+    else {
+        return false;
+    };
+    edit.document_changes == Some(true)
+        && edit
+            .resource_operations
+            .as_ref()
+            .is_some_and(|ops| ops.contains(&ResourceOperationKind::Rename))
+}
+
 pub(super) const CODE_PACKAGE_MISMATCH: &str = "workspace/package-mismatch";
 pub(super) const CODE_RELEASE_CONFLICT: &str = "workspace/release-conflict";
 pub(super) const CODE_BUILD_TOOL_CONFLICT: &str = "workspace/build-tool-conflict";
@@ -58,6 +77,7 @@ pub struct GlobalState {
     pub(super) host: AnalysisHost,
     pub(super) files: Arc<FxHashMap<Uri, FileId>>,
     pub(super) file_urls: Arc<FxHashMap<FileId, Uri>>,
+    pub(super) file_versions: Arc<FxHashMap<FileId, i32>>,
     pub(super) line_indexes: Arc<FxHashMap<FileId, Arc<LineIndex>>>,
     pub(super) classpath_index: Arc<ClasspathIndex>,
     pub(super) jar_companions: Arc<JarCompanions>,
@@ -66,6 +86,7 @@ pub struct GlobalState {
     next_file_id: u32,
     pub(super) workspace_probe: Option<Arc<WorkspaceProbe>>,
     completion_caps: CompletionClientCaps,
+    supports_rename_resource_op: bool,
 }
 
 /// Immutable snapshot of [`GlobalState`] sent to background request workers.
@@ -73,12 +94,14 @@ pub(super) struct GlobalStateSnapshot {
     pub(super) analysis: Analysis,
     pub(super) files: Arc<FxHashMap<Uri, FileId>>,
     pub(super) file_urls: Arc<FxHashMap<FileId, Uri>>,
+    pub(super) file_versions: Arc<FxHashMap<FileId, i32>>,
     pub(super) line_indexes: Arc<FxHashMap<FileId, Arc<LineIndex>>>,
     pub(super) classpath_index: Arc<ClasspathIndex>,
     pub(super) jar_companions: Arc<JarCompanions>,
     pub(super) resolved_jdk: Option<Arc<PathBuf>>,
     pub(super) workspace_probe: Option<Arc<WorkspaceProbe>>,
     pub(super) completion_caps: CompletionClientCaps,
+    pub(super) supports_rename_resource_op: bool,
 }
 
 impl Default for GlobalState {
@@ -93,6 +116,7 @@ impl GlobalState {
             host: AnalysisHost::new(),
             files: Arc::new(FxHashMap::default()),
             file_urls: Arc::new(FxHashMap::default()),
+            file_versions: Arc::new(FxHashMap::default()),
             line_indexes: Arc::new(FxHashMap::default()),
             classpath_index: Arc::new(ClasspathIndex::default()),
             jar_companions: Arc::new(JarCompanions::default()),
@@ -101,11 +125,16 @@ impl GlobalState {
             next_file_id: 0,
             workspace_probe: None,
             completion_caps: CompletionClientCaps::default(),
+            supports_rename_resource_op: false,
         }
     }
 
     pub fn set_completion_caps(&mut self, caps: CompletionClientCaps) {
         self.completion_caps = caps;
+    }
+
+    pub fn set_supports_rename_resource_op(&mut self, supported: bool) {
+        self.supports_rename_resource_op = supported;
     }
 
     pub fn with_workspace(workspace_dir: &Path) -> Self {
@@ -160,12 +189,14 @@ impl GlobalState {
             analysis: self.host.analysis(),
             files: Arc::clone(&self.files),
             file_urls: Arc::clone(&self.file_urls),
+            file_versions: Arc::clone(&self.file_versions),
             line_indexes: Arc::clone(&self.line_indexes),
             classpath_index: Arc::clone(&self.classpath_index),
             jar_companions: Arc::clone(&self.jar_companions),
             resolved_jdk: self.resolved_jdk.as_ref().map(Arc::clone),
             workspace_probe: self.workspace_probe.as_ref().map(Arc::clone),
             completion_caps: self.completion_caps,
+            supports_rename_resource_op: self.supports_rename_resource_op,
         }
     }
 
@@ -304,11 +335,26 @@ impl GlobalState {
         }
     }
 
+    pub fn set_file_version(&mut self, uri: &Uri, version: Option<i32>) {
+        let Some(&file_id) = self.files.get(uri) else {
+            return;
+        };
+        match version {
+            Some(v) => {
+                Arc::make_mut(&mut self.file_versions).insert(file_id, v);
+            }
+            None => {
+                Arc::make_mut(&mut self.file_versions).remove(&file_id);
+            }
+        }
+    }
+
     pub fn close(&mut self, uri: &Uri) {
         self.open_files.remove(uri);
         let Some(&file_id) = self.files.get(uri) else {
             return;
         };
+        Arc::make_mut(&mut self.file_versions).remove(&file_id);
 
         if let Some(path) = uri_to_path(uri)
             && let Ok(disk_text) = fs::read_to_string(&path)
@@ -325,6 +371,97 @@ impl GlobalState {
         Arc::make_mut(&mut self.line_indexes).remove(&file_id);
         self.sync_workspace_files();
         self.host.remove_file(file_id);
+    }
+
+    pub fn rename_files(&mut self, renames: &[LspFileRename]) {
+        let mut changed = false;
+        for entry in renames {
+            let Ok(old_uri) = entry.old_uri.parse::<Uri>() else {
+                continue;
+            };
+            let Ok(new_uri) = entry.new_uri.parse::<Uri>() else {
+                continue;
+            };
+            if old_uri == new_uri {
+                continue;
+            }
+            if self.files.contains_key(&old_uri) {
+                changed |= self.rename_tracked_file(&old_uri, &new_uri);
+                continue;
+            }
+
+            if let (Some(old_path), Some(new_path)) = (uri_to_path(&old_uri), uri_to_path(&new_uri))
+            {
+                let nested: Vec<(Uri, Uri)> = self
+                    .files
+                    .keys()
+                    .filter_map(|tracked_uri| {
+                        let tracked_path = uri_to_path(tracked_uri)?;
+                        let rel = tracked_path.strip_prefix(&old_path).ok()?;
+                        let mapped_uri = path_to_uri(&new_path.join(rel))?;
+                        Some((tracked_uri.clone(), mapped_uri))
+                    })
+                    .collect();
+                if !nested.is_empty() {
+                    for (src, dst) in nested {
+                        changed |= self.rename_tracked_file(&src, &dst);
+                    }
+                    continue;
+                }
+            }
+
+            if !self.files.contains_key(&new_uri)
+                && is_java_uri(&new_uri)
+                && let Some(new_path) = uri_to_path(&new_uri)
+                && let Ok(disk_text) = fs::read_to_string(&new_path)
+            {
+                let (file_id, _) = self.ensure_file_id(&new_uri);
+                let level = self.language_level_for(&new_uri, &disk_text);
+                self.host.set_file_language_level(file_id, level);
+                self.set_file_text(file_id, Arc::new(disk_text));
+                changed = true;
+            }
+        }
+        if changed {
+            self.sync_workspace_files();
+        }
+    }
+
+    fn rename_tracked_file(&mut self, old_uri: &Uri, new_uri: &Uri) -> bool {
+        let was_open = self.open_files.remove(old_uri);
+        let Some(file_id) = Arc::make_mut(&mut self.files).remove(old_uri) else {
+            return false;
+        };
+
+        if self.files.contains_key(new_uri) || !is_java_uri(new_uri) {
+            Arc::make_mut(&mut self.file_urls).remove(&file_id);
+            Arc::make_mut(&mut self.file_versions).remove(&file_id);
+            Arc::make_mut(&mut self.line_indexes).remove(&file_id);
+            self.host.remove_file(file_id);
+            return true;
+        }
+
+        Arc::make_mut(&mut self.files).insert(new_uri.clone(), file_id);
+        Arc::make_mut(&mut self.file_urls).insert(file_id, new_uri.clone());
+        if was_open {
+            self.open_files.insert(new_uri.clone());
+            // Drop the Analysis snapshot before mutating AnalysisHost on the same thread.
+            let existing_text = self.host.analysis().file_text(file_id).ok();
+            if let Some(text) = existing_text {
+                let level = self.language_level_for(new_uri, &text);
+                self.host.set_file_language_level(file_id, level);
+            }
+        } else {
+            Arc::make_mut(&mut self.file_versions).remove(&file_id);
+            if let Some(new_path) = uri_to_path(new_uri)
+                && let Ok(disk_text) = fs::read_to_string(&new_path)
+            {
+                let level = self.language_level_for(new_uri, &disk_text);
+                self.host.set_file_language_level(file_id, level);
+                self.set_file_text(file_id, Arc::new(disk_text));
+            }
+        }
+        true
     }
 
     pub fn diagnostics(&self, uri: &Uri, version: Option<i32>) -> PublishDiagnosticsParams {
@@ -457,4 +594,22 @@ impl GlobalState {
     ) -> Option<GotoDefinitionResponse> {
         self.snapshot().goto_definition(params).unwrap_or(None)
     }
+}
+
+impl GlobalStateSnapshot {
+    pub(super) fn file_uri_and_version(&self, file_id: FileId) -> Option<(Uri, Option<i32>)> {
+        let uri = self.file_urls.get(&file_id)?.clone();
+        let version = self.file_versions.get(&file_id).copied();
+        Some((uri, version))
+    }
+
+    pub(super) fn file_path(&self, file_id: FileId) -> Option<PathBuf> {
+        self.file_urls.get(&file_id).and_then(uri_to_path)
+    }
+}
+
+fn is_java_uri(uri: &Uri) -> bool {
+    uri_to_path(uri)
+        .and_then(|p| p.extension().map(|e| e == "java"))
+        .unwrap_or_else(|| uri.path().as_str().ends_with(".java"))
 }

@@ -1,17 +1,21 @@
-use std::{borrow::Cow, path::PathBuf};
+use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 use ide::{Cancellable, FileId, NavigationTarget, TypeHierarchyNode, ast_id_from_u32};
 use line_index::LineIndex;
 use lsp_types::{
-    CompletionParams, CompletionResponse, DocumentSymbolParams, DocumentSymbolResponse,
-    Documentation, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
-    Location, MarkupContent, MarkupKind, Range, TextDocumentPositionParams, TypeHierarchyItem,
-    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Uri,
+    CompletionParams, CompletionResponse, DocumentHighlight, DocumentHighlightParams,
+    DocumentSymbolParams, DocumentSymbolResponse, Documentation, GotoDefinitionParams,
+    GotoDefinitionResponse, Hover, HoverContents, HoverParams, Location, MarkupContent,
+    MarkupKind, PrepareRenameResponse, Range, ReferenceParams, RenameParams,
+    TextDocumentPositionParams, TypeHierarchyItem, TypeHierarchyPrepareParams,
+    TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Uri, WorkspaceEdit,
+    WorkspaceSymbolParams, WorkspaceSymbolResponse,
     request::{
         GotoImplementationParams, GotoImplementationResponse, GotoTypeDefinitionParams,
         GotoTypeDefinitionResponse,
     },
 };
+use rustc_hash::FxHashMap;
 
 use crate::{
     classpath_loader::{lookup_binary_javadoc, materialize_binary_location},
@@ -19,8 +23,11 @@ use crate::{
 };
 
 use super::{
+    HandlerError,
     convert::{
-        CompletionResolveData, to_document_symbol, to_lsp_completion_item, to_lsp_symbol_kind,
+        CompletionResolveData, to_document_symbol, to_lsp_completion_item,
+        to_lsp_document_highlight, to_lsp_symbol_kind, to_lsp_workspace_edit,
+        to_lsp_workspace_symbol, to_prepare_rename_response,
     },
     state::GlobalStateSnapshot,
 };
@@ -359,5 +366,132 @@ impl GlobalStateSnapshot {
             }));
         }
         Ok(item)
+    }
+
+    fn cached_file_text(
+        &self,
+        cache: &mut FxHashMap<FileId, Arc<String>>,
+        file_id: FileId,
+    ) -> Cancellable<Arc<String>> {
+        if let Some(text) = cache.get(&file_id) {
+            return Ok(Arc::clone(text));
+        }
+        let text = self.analysis.file_text(file_id)?;
+        cache.insert(file_id, Arc::clone(&text));
+        Ok(text)
+    }
+
+    pub(super) fn references(
+        &self,
+        params: ReferenceParams,
+    ) -> Cancellable<Option<Vec<Location>>> {
+        let Some((file_id, offset)) = self.position_offset(&params.text_document_position)? else {
+            return Ok(None);
+        };
+        let refs = self.analysis.find_references(
+            file_id,
+            offset,
+            params.context.include_declaration,
+        )?;
+        if refs.is_empty() {
+            return Ok(None);
+        }
+
+        let mut text_cache = FxHashMap::default();
+        let mut locations = Vec::with_capacity(refs.len());
+        for loc in refs {
+            let Some(uri) = self.file_urls.get(&loc.file_id).cloned() else {
+                continue;
+            };
+            let text = self.cached_file_text(&mut text_cache, loc.file_id)?;
+            let index = self.line_index(loc.file_id, &text);
+            let range = text_range_to_range_with_index(
+                &index,
+                &text,
+                loc.range.start().into(),
+                loc.range.end().into(),
+            );
+            locations.push(Location { uri, range });
+        }
+
+        if locations.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(locations))
+        }
+    }
+
+    pub(super) fn document_highlight(
+        &self,
+        params: DocumentHighlightParams,
+    ) -> Cancellable<Option<Vec<DocumentHighlight>>> {
+        let Some((file_id, offset)) =
+            self.position_offset(&params.text_document_position_params)?
+        else {
+            return Ok(None);
+        };
+        let highlights = self.analysis.document_highlights(file_id, offset)?;
+        if highlights.is_empty() {
+            return Ok(None);
+        }
+        let text = self.analysis.file_text(file_id)?;
+        let index = self.line_index(file_id, &text);
+        Ok(Some(
+            highlights
+                .into_iter()
+                .map(|h| to_lsp_document_highlight(&index, &text, h))
+                .collect(),
+        ))
+    }
+
+    pub(super) fn workspace_symbol(
+        &self,
+        params: WorkspaceSymbolParams,
+    ) -> Cancellable<Option<WorkspaceSymbolResponse>> {
+        const WORKSPACE_SYMBOL_LIMIT: usize = 200;
+        let symbols = self
+            .analysis
+            .workspace_symbols(&params.query, WORKSPACE_SYMBOL_LIMIT)?;
+        let mut text_cache = FxHashMap::default();
+        let mut items = Vec::with_capacity(symbols.len());
+        for sym in symbols {
+            let Some(uri) = self.file_urls.get(&sym.file_id).cloned() else {
+                continue;
+            };
+            let text = self.cached_file_text(&mut text_cache, sym.file_id)?;
+            let index = self.line_index(sym.file_id, &text);
+            items.push(to_lsp_workspace_symbol(uri, &index, &text, sym));
+        }
+        Ok(Some(WorkspaceSymbolResponse::Nested(items)))
+    }
+
+    pub(super) fn prepare_rename(
+        &self,
+        params: TextDocumentPositionParams,
+    ) -> Result<Option<PrepareRenameResponse>, HandlerError> {
+        let Some((file_id, offset)) = self.position_offset(&params)? else {
+            return Ok(None);
+        };
+        match self.analysis.prepare_rename(file_id, offset)? {
+            Ok(prep) => {
+                let text = self.analysis.file_text(file_id)?;
+                let index = self.line_index(file_id, &text);
+                Ok(Some(to_prepare_rename_response(&index, &text, prep)))
+            }
+            Err(err) => Err(HandlerError::RequestFailed(err.message)),
+        }
+    }
+
+    pub(super) fn rename(
+        &self,
+        params: RenameParams,
+    ) -> Result<Option<WorkspaceEdit>, HandlerError> {
+        let Some((file_id, offset)) = self.position_offset(&params.text_document_position)? else {
+            return Ok(None);
+        };
+        match self.analysis.rename(file_id, offset, &params.new_name)? {
+            Ok(change) => Ok(Some(to_lsp_workspace_edit(self, change)?)),
+            Err(err) => Err(HandlerError::RequestFailed(err.message)),
+        }
     }
 }

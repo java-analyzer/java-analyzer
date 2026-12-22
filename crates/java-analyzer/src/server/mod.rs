@@ -11,18 +11,19 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use ide::{Cancellable, Cancelled};
+use ide::Cancelled;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
     InitializeParams, PublishDiagnosticsParams,
     notification::{
-        DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Notification as _,
-        PublishDiagnostics,
+        DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidRenameFiles,
+        Notification as _, PublishDiagnostics,
     },
     request::{
-        CodeActionRequest, Completion, DocumentSymbolRequest, GotoDefinition, GotoImplementation,
-        GotoTypeDefinition, HoverRequest, Request as _, ResolveCompletionItem,
-        TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
+        CodeActionRequest, Completion, DocumentHighlightRequest, DocumentSymbolRequest,
+        GotoDefinition, GotoImplementation, GotoTypeDefinition, HoverRequest, PrepareRenameRequest,
+        References, Rename, Request as _, ResolveCompletionItem, TypeHierarchyPrepare,
+        TypeHierarchySubtypes, TypeHierarchySupertypes, WorkspaceSymbolRequest,
     },
 };
 
@@ -31,12 +32,26 @@ use crate::{
     workspace_config::{WorkspaceProbe, probe_workspace},
 };
 
-use self::{convert::capabilities_json, state::GlobalStateSnapshot};
+use self::{
+    convert::capabilities_json,
+    state::{GlobalStateSnapshot, supports_rename_resource_op},
+};
 
 pub use self::{
     convert::capabilities,
     state::{CompletionClientCaps, GlobalState},
 };
+
+pub(super) enum HandlerError {
+    Cancelled,
+    RequestFailed(String),
+}
+
+impl From<Cancelled> for HandlerError {
+    fn from(_: Cancelled) -> Self {
+        Self::Cancelled
+    }
+}
 
 /// Maximum number of concurrent read-only LSP request worker threads.
 const MAX_INFLIGHT_WORKERS: usize = 16;
@@ -85,7 +100,10 @@ fn finish_pending_probe(
 fn notification_needs_workspace(method: &str) -> bool {
     matches!(
         method,
-        DidOpenTextDocument::METHOD | DidChangeTextDocument::METHOD | DidCloseTextDocument::METHOD
+        DidOpenTextDocument::METHOD
+            | DidChangeTextDocument::METHOD
+            | DidCloseTextDocument::METHOD
+            | DidRenameFiles::METHOD
     )
 }
 
@@ -113,6 +131,7 @@ pub fn run(connection: Connection) -> anyhow::Result<()> {
     match serde_json::from_value::<InitializeParams>(init_params_val) {
         Ok(init_params) => {
             state.set_completion_caps(CompletionClientCaps::from_initialize_params(&init_params));
+            state.set_supports_rename_resource_op(supports_rename_resource_op(&init_params));
             #[allow(deprecated)]
             let workspace_url = init_params
                 .workspace_folders
@@ -189,7 +208,7 @@ fn spawn_request_worker<F, S>(
     work: F,
     send: S,
 ) where
-    F: FnOnce() -> Cancellable<serde_json::Result<serde_json::Value>> + Send + 'static,
+    F: FnOnce() -> Result<serde_json::Result<serde_json::Value>, HandlerError> + Send + 'static,
     S: FnOnce(Response) + Send + 'static,
 {
     prune_finished_workers(workers);
@@ -208,11 +227,14 @@ fn spawn_request_worker<F, S>(
                     format!("failed to serialize {method} response: {err}"),
                 )
             }
-            Ok(Err(Cancelled)) => Response::new_err(
+            Ok(Err(HandlerError::Cancelled)) => Response::new_err(
                 id,
                 ErrorCode::ContentModified as i32,
                 "content modified".to_string(),
             ),
+            Ok(Err(HandlerError::RequestFailed(msg))) => {
+                Response::new_err(id, ErrorCode::RequestFailed as i32, msg)
+            }
             Err(payload) => {
                 let msg = panic_message(&*payload);
                 tracing::error!(method = %method, panic = %msg, "panic while handling LSP request");
@@ -228,7 +250,7 @@ fn spawn_request_worker<F, S>(
     workers.push(handle);
 }
 
-fn dispatch_snapshot_request<R, F>(
+fn dispatch_snapshot_request<R, F, E>(
     state: &GlobalState,
     connection: &Connection,
     workers: &mut Vec<JoinHandle<()>>,
@@ -239,7 +261,8 @@ where
     R: lsp_types::request::Request,
     R::Params: Send + 'static,
     R::Result: serde::Serialize,
-    F: FnOnce(GlobalStateSnapshot, R::Params) -> Cancellable<R::Result> + Send + 'static,
+    E: Into<HandlerError>,
+    F: FnOnce(GlobalStateSnapshot, R::Params) -> Result<R::Result, E> + Send + 'static,
 {
     match cast_request::<R>(req) {
         Ok((id, params)) => {
@@ -249,7 +272,7 @@ where
                 workers,
                 id,
                 R::METHOD,
-                move || Ok(serde_json::to_value(handler(snap, params)?)),
+                move || Ok(serde_json::to_value(handler(snap, params).map_err(Into::into)?)),
                 move |resp| {
                     let _ = sender.send(Message::Response(resp));
                 },
@@ -268,12 +291,16 @@ fn dispatch_request(
 ) -> anyhow::Result<()> {
     match req.method.as_str() {
         HoverRequest::METHOD => {
-            dispatch_snapshot_request::<HoverRequest, _>(state, connection, workers, req, |s, p| {
-                s.hover(p)
-            })?;
+            dispatch_snapshot_request::<HoverRequest, _, _>(
+                state,
+                connection,
+                workers,
+                req,
+                |s, p| s.hover(p),
+            )?;
         }
         GotoDefinition::METHOD => {
-            dispatch_snapshot_request::<GotoDefinition, _>(
+            dispatch_snapshot_request::<GotoDefinition, _, _>(
                 state,
                 connection,
                 workers,
@@ -282,7 +309,7 @@ fn dispatch_request(
             )?;
         }
         GotoImplementation::METHOD => {
-            dispatch_snapshot_request::<GotoImplementation, _>(
+            dispatch_snapshot_request::<GotoImplementation, _, _>(
                 state,
                 connection,
                 workers,
@@ -291,7 +318,7 @@ fn dispatch_request(
             )?;
         }
         GotoTypeDefinition::METHOD => {
-            dispatch_snapshot_request::<GotoTypeDefinition, _>(
+            dispatch_snapshot_request::<GotoTypeDefinition, _, _>(
                 state,
                 connection,
                 workers,
@@ -299,8 +326,45 @@ fn dispatch_request(
                 |s, p| s.goto_type_definition(p),
             )?;
         }
+        References::METHOD => {
+            dispatch_snapshot_request::<References, _, _>(state, connection, workers, req, |s, p| {
+                s.references(p)
+            })?;
+        }
+        DocumentHighlightRequest::METHOD => {
+            dispatch_snapshot_request::<DocumentHighlightRequest, _, _>(
+                state,
+                connection,
+                workers,
+                req,
+                |s, p| s.document_highlight(p),
+            )?;
+        }
+        WorkspaceSymbolRequest::METHOD => {
+            dispatch_snapshot_request::<WorkspaceSymbolRequest, _, _>(
+                state,
+                connection,
+                workers,
+                req,
+                |s, p| s.workspace_symbol(p),
+            )?;
+        }
+        PrepareRenameRequest::METHOD => {
+            dispatch_snapshot_request::<PrepareRenameRequest, _, _>(
+                state,
+                connection,
+                workers,
+                req,
+                |s, p| s.prepare_rename(p),
+            )?;
+        }
+        Rename::METHOD => {
+            dispatch_snapshot_request::<Rename, _, _>(state, connection, workers, req, |s, p| {
+                s.rename(p)
+            })?;
+        }
         TypeHierarchyPrepare::METHOD => {
-            dispatch_snapshot_request::<TypeHierarchyPrepare, _>(
+            dispatch_snapshot_request::<TypeHierarchyPrepare, _, _>(
                 state,
                 connection,
                 workers,
@@ -309,7 +373,7 @@ fn dispatch_request(
             )?;
         }
         TypeHierarchySupertypes::METHOD => {
-            dispatch_snapshot_request::<TypeHierarchySupertypes, _>(
+            dispatch_snapshot_request::<TypeHierarchySupertypes, _, _>(
                 state,
                 connection,
                 workers,
@@ -318,7 +382,7 @@ fn dispatch_request(
             )?;
         }
         TypeHierarchySubtypes::METHOD => {
-            dispatch_snapshot_request::<TypeHierarchySubtypes, _>(
+            dispatch_snapshot_request::<TypeHierarchySubtypes, _, _>(
                 state,
                 connection,
                 workers,
@@ -327,7 +391,7 @@ fn dispatch_request(
             )?;
         }
         DocumentSymbolRequest::METHOD => {
-            dispatch_snapshot_request::<DocumentSymbolRequest, _>(
+            dispatch_snapshot_request::<DocumentSymbolRequest, _, _>(
                 state,
                 connection,
                 workers,
@@ -336,12 +400,16 @@ fn dispatch_request(
             )?;
         }
         Completion::METHOD => {
-            dispatch_snapshot_request::<Completion, _>(state, connection, workers, req, |s, p| {
-                s.completion(p)
-            })?;
+            dispatch_snapshot_request::<Completion, _, _>(
+                state,
+                connection,
+                workers,
+                req,
+                |s, p| s.completion(p),
+            )?;
         }
         ResolveCompletionItem::METHOD => {
-            dispatch_snapshot_request::<ResolveCompletionItem, _>(
+            dispatch_snapshot_request::<ResolveCompletionItem, _, _>(
                 state,
                 connection,
                 workers,
@@ -350,9 +418,13 @@ fn dispatch_request(
             )?;
         }
         CodeActionRequest::METHOD => {
-            dispatch_snapshot_request::<CodeActionRequest, _>(state, connection, workers, req, |s, p| {
-                s.code_actions(p)
-            })?;
+            dispatch_snapshot_request::<CodeActionRequest, _, _>(
+                state,
+                connection,
+                workers,
+                req,
+                |s, p| s.code_actions(p),
+            )?;
         }
         _ => {
             let response = Response::new_err(
@@ -393,6 +465,7 @@ fn handle_notification(
             let params: lsp_types::DidOpenTextDocumentParams = serde_json::from_value(not.params)?;
             let doc = params.text_document;
             state.set_text(&doc.uri, doc.text);
+            state.set_file_version(&doc.uri, Some(doc.version));
             outgoing.push(publish(state.diagnostics(&doc.uri, Some(doc.version)))?);
         }
         DidChangeTextDocument::METHOD => {
@@ -402,6 +475,7 @@ fn handle_notification(
             // We advertise FULL sync, so the last change holds the whole document.
             if let Some(change) = params.content_changes.into_iter().last() {
                 state.set_text(&doc.uri, change.text);
+                state.set_file_version(&doc.uri, Some(doc.version));
                 outgoing.push(publish(state.diagnostics(&doc.uri, Some(doc.version)))?);
             }
         }
@@ -411,6 +485,10 @@ fn handle_notification(
             state.close(&uri);
             // A closed file has no diagnostics from us: clear whatever the client shows.
             outgoing.push(publish(state.diagnostics(&uri, None))?);
+        }
+        DidRenameFiles::METHOD => {
+            let params: lsp_types::RenameFilesParams = serde_json::from_value(not.params)?;
+            state.rename_files(&params.files);
         }
         _ => {}
     }

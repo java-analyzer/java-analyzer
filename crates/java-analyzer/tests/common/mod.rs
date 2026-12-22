@@ -60,8 +60,13 @@ pub struct Client {
 }
 
 impl Client {
-    /// Sends a request and returns its result, skipping any notifications that arrive first.
-    pub fn request(&mut self, method: &str, params: Value) -> Value {
+    /// Sends a request and returns its raw `Result<Value, ResponseError>`, skipping any
+    /// notifications that arrive first.
+    pub fn request_raw(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, lsp_server::ResponseError> {
         self.next_id += 1;
         let id = RequestId::from(self.next_id);
         self.conn
@@ -75,11 +80,20 @@ impl Client {
         loop {
             match self.conn.receiver.recv().expect("server closed connection") {
                 Message::Response(resp) if resp.id == id => {
-                    return resp.response_result.expect("unexpected error response");
+                    return match resp.response_result {
+                        Ok(val) => Ok(val),
+                        Err(err) => Err(err),
+                    };
                 }
                 _ => continue,
             }
         }
+    }
+
+    /// Sends a request and returns its result, skipping any notifications that arrive first.
+    pub fn request(&mut self, method: &str, params: Value) -> Value {
+        self.request_raw(method, params)
+            .expect("unexpected error response")
     }
 
     pub fn notify(&self, method: &str, params: Value) {
@@ -242,6 +256,87 @@ impl Client {
                 "context": context
             }),
         )
+    }
+
+    pub fn references_uri(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+        include_declaration: bool,
+    ) -> Value {
+        self.request(
+            "textDocument/references",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character },
+                "context": { "includeDeclaration": include_declaration }
+            }),
+        )
+    }
+
+    pub fn document_highlight_uri(&mut self, uri: &str, line: u32, character: u32) -> Value {
+        self.request(
+            "textDocument/documentHighlight",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character }
+            }),
+        )
+    }
+
+    pub fn workspace_symbol(&mut self, query: &str) -> Value {
+        self.request("workspace/symbol", json!({ "query": query }))
+    }
+
+    pub fn try_prepare_rename_uri(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+    ) -> Result<Value, lsp_server::ResponseError> {
+        self.request_raw(
+            "textDocument/prepareRename",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character }
+            }),
+        )
+    }
+
+    pub fn prepare_rename_uri(&mut self, uri: &str, line: u32, character: u32) -> Value {
+        self.try_prepare_rename_uri(uri, line, character)
+            .expect("unexpected prepareRename error")
+    }
+
+    pub fn try_rename_uri(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+        new_name: &str,
+    ) -> Result<Value, lsp_server::ResponseError> {
+        self.request_raw(
+            "textDocument/rename",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character },
+                "newName": new_name
+            }),
+        )
+    }
+
+    pub fn rename_uri(&mut self, uri: &str, line: u32, character: u32, new_name: &str) -> Value {
+        self.try_rename_uri(uri, line, character, new_name)
+            .expect("unexpected rename error")
+    }
+
+    pub fn did_rename_files(&self, files: &[(&str, &str)]) {
+        let entries: Vec<Value> = files
+            .iter()
+            .map(|(old_uri, new_uri)| json!({ "oldUri": old_uri, "newUri": new_uri }))
+            .collect();
+        self.notify("workspace/didRenameFiles", json!({ "files": entries }));
     }
 }
 

@@ -1,20 +1,24 @@
+use std::collections::HashMap;
+
 use ide::{
-    Analysis, BinaryOrigin, BinaryTarget, CompletionItem, CompletionItemKind,
+    Analysis, BinaryOrigin, BinaryTarget, Cancellable, CompletionItem, CompletionItemKind,
     CompletionResolveTarget, FileId, SmolStr, ast_id_to_u32,
 };
 use line_index::LineIndex;
 use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionProviderCapability, CompletionItemLabelDetails,
-    CompletionItemTag, CompletionOptions, CompletionTextEdit, DiagnosticSeverity, DocumentSymbol,
+    CompletionItemTag, CompletionOptions, CompletionTextEdit, DiagnosticSeverity,
+    DocumentChangeOperation, DocumentChanges, DocumentHighlightKind, DocumentSymbol,
     HoverProviderCapability, ImplementationProviderCapability, InsertTextFormat, Location, OneOf,
-    ServerCapabilities, SymbolKind, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TypeDefinitionProviderCapability, Uri,
+    OptionalVersionedTextDocumentIdentifier, PrepareRenameResponse, RenameFile, RenameOptions,
+    ResourceOp, ServerCapabilities, SymbolKind, TextDocumentEdit, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TypeDefinitionProviderCapability, Uri, WorkspaceEdit,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::convert::text_range_to_range_with_index;
+use crate::convert::{path_to_uri, text_range_to_range_with_index};
 
-use super::state::{CompletionClientCaps, GlobalState};
+use super::state::{CompletionClientCaps, GlobalState, GlobalStateSnapshot};
 
 pub fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
@@ -23,7 +27,14 @@ pub fn capabilities() -> ServerCapabilities {
         definition_provider: Some(OneOf::Left(true)),
         implementation_provider: Some(ImplementationProviderCapability::Simple(true)),
         type_definition_provider: Some(TypeDefinitionProviderCapability::Simple(true)),
+        references_provider: Some(OneOf::Left(true)),
+        document_highlight_provider: Some(OneOf::Left(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
+        workspace_symbol_provider: Some(OneOf::Left(true)),
+        rename_provider: Some(OneOf::Right(RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: Default::default(),
+        })),
         code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
             code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]),
             ..Default::default()
@@ -327,4 +338,143 @@ pub(super) fn to_document_symbol(
                 .collect(),
         ),
     }
+}
+
+pub(super) fn to_lsp_document_highlight(
+    index: &LineIndex,
+    text: &str,
+    highlight: ide::DocumentHighlight,
+) -> lsp_types::DocumentHighlight {
+    lsp_types::DocumentHighlight {
+        range: text_range_to_range_with_index(
+            index,
+            text,
+            highlight.range.start().into(),
+            highlight.range.end().into(),
+        ),
+        kind: Some(match highlight.kind {
+            ide::HighlightKind::Read => DocumentHighlightKind::READ,
+            ide::HighlightKind::Write => DocumentHighlightKind::WRITE,
+        }),
+    }
+}
+
+pub(super) fn to_lsp_workspace_symbol(
+    uri: Uri,
+    index: &LineIndex,
+    text: &str,
+    sym: ide::WorkspaceSymbol,
+) -> lsp_types::WorkspaceSymbol {
+    let range = text_range_to_range_with_index(
+        index,
+        text,
+        sym.focus_range.start().into(),
+        sym.focus_range.end().into(),
+    );
+    lsp_types::WorkspaceSymbol {
+        name: sym.name.to_string(),
+        kind: to_lsp_symbol_kind(sym.kind),
+        tags: None,
+        container_name: (!sym.container_name.is_empty()).then_some(sym.container_name),
+        location: OneOf::Left(Location { uri, range }),
+        data: None,
+    }
+}
+
+pub(super) fn to_prepare_rename_response(
+    index: &LineIndex,
+    text: &str,
+    prep: ide::PrepareRenameResult,
+) -> PrepareRenameResponse {
+    PrepareRenameResponse::RangeWithPlaceholder {
+        range: text_range_to_range_with_index(
+            index,
+            text,
+            prep.range.start().into(),
+            prep.range.end().into(),
+        ),
+        placeholder: prep.placeholder.to_string(),
+    }
+}
+
+#[expect(
+    clippy::mutable_key_type,
+    reason = "lsp_types::WorkspaceEdit::changes requires HashMap<Uri, Vec<TextEdit>>"
+)]
+pub(super) fn to_lsp_workspace_edit(
+    snap: &GlobalStateSnapshot,
+    change: ide::WorkspaceChange,
+) -> Cancellable<WorkspaceEdit> {
+    let applicable_rename = change.file_rename.as_ref().and_then(|fr| {
+        let old_path = snap.file_path(fr.file_id)?;
+        let expected_name = format!("{}.java", fr.old_type_name);
+        if old_path.file_name().and_then(|n| n.to_str()) != Some(expected_name.as_str()) {
+            return None;
+        }
+        let old_uri = snap.file_urls.get(&fr.file_id)?.clone();
+        let new_path = old_path.with_file_name(format!("{}.java", fr.new_type_name));
+        let new_uri = path_to_uri(&new_path)?;
+        Some((old_uri, new_uri))
+    });
+
+    let mut per_file: Vec<(Uri, Option<i32>, Vec<lsp_types::TextEdit>)> =
+        Vec::with_capacity(change.edits.len());
+    for (file_id, edits) in change.edits {
+        let Some((uri, version)) = snap.file_uri_and_version(file_id) else {
+            continue;
+        };
+        let text = snap.analysis.file_text(file_id)?;
+        let index = snap.line_index(file_id, &text);
+        let lsp_edits = edits
+            .into_iter()
+            .map(|edit| lsp_types::TextEdit {
+                range: text_range_to_range_with_index(
+                    &index,
+                    &text,
+                    edit.range.start().into(),
+                    edit.range.end().into(),
+                ),
+                new_text: edit.new_text,
+            })
+            .collect();
+        per_file.push((uri, version, lsp_edits));
+    }
+
+    if let Some((old_uri, new_uri)) = applicable_rename {
+        if snap.supports_rename_resource_op {
+            let mut ops: Vec<DocumentChangeOperation> = Vec::with_capacity(per_file.len() + 1);
+            for (uri, version, edits) in per_file {
+                ops.push(DocumentChangeOperation::Edit(TextDocumentEdit {
+                    text_document: OptionalVersionedTextDocumentIdentifier { uri, version },
+                    edits: edits.into_iter().map(OneOf::Left).collect(),
+                }));
+            }
+            ops.push(DocumentChangeOperation::Op(ResourceOp::Rename(
+                RenameFile {
+                    old_uri,
+                    new_uri,
+                    options: None,
+                    annotation_id: None,
+                },
+            )));
+            return Ok(WorkspaceEdit {
+                document_changes: Some(DocumentChanges::Operations(ops)),
+                ..Default::default()
+            });
+        }
+        tracing::debug!(
+            old_uri = %old_uri.as_str(),
+            new_uri = %new_uri.as_str(),
+            "skipping top-level .java file rename because client does not advertise resourceOperations rename"
+        );
+    }
+
+    let changes: HashMap<Uri, Vec<lsp_types::TextEdit>> = per_file
+        .into_iter()
+        .map(|(uri, _version, edits)| (uri, edits))
+        .collect();
+    Ok(WorkspaceEdit {
+        changes: Some(changes),
+        ..Default::default()
+    })
 }
