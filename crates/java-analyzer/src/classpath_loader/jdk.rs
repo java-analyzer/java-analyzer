@@ -464,7 +464,9 @@ fn load_jmod(path: &Path) -> Option<ClasspathIndex> {
         return None;
     };
 
-    let mut archive = match ZipArchive::new(Cursor::new(zip_bytes)) {
+    let mut archive = match ZipArchive::new(Cursor::new(zip_bytes))
+        .or_else(|_| ZipArchive::new(Cursor::new(bytes.as_slice())))
+    {
         Ok(a) => a,
         Err(err) => {
             tracing::warn!(path = %path.display(), error = %err, "failed to open jmod zip archive");

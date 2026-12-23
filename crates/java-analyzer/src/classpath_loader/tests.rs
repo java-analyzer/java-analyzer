@@ -243,6 +243,24 @@ fn write_jmod_file(path: &Path, entries: &[(&str, &[u8])]) {
     fs::write(path, jmod_bytes).unwrap();
 }
 
+fn write_jmod_file_zero_based(path: &Path, entries: &[(&str, &[u8])]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let mut cursor = Cursor::new(Vec::new());
+    cursor.write_all(JMOD_MAGIC).unwrap();
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = SimpleFileOptions::default();
+        for &(name, bytes) in entries {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    fs::write(path, cursor.into_inner()).unwrap();
+}
+
 fn probe_with_deps(
     dir: &TestDir,
     jdk: Option<PathBuf>,
@@ -323,6 +341,35 @@ fn load_classpath_indexes_jmods_filters_unexported_and_handles_corrupt_entries()
     assert!(index.type_by_fqn("java.lang.FakeString").is_some());
     assert!(index.type_by_fqn("sun.nio.Secret").is_none());
     assert!(index.type_by_fqn("jdk.internal.misc.Unsafe").is_none());
+}
+
+#[test]
+fn load_classpath_indexes_jmods_with_zero_based_zip_offsets() {
+    let dir = TestDir::new();
+    let jdk_home = dir.path().join("fake-jdk-25");
+    let mgmt_mod = build_module_info_bytes("java.management", &["javax/management"], &[]);
+    let mbean = build_simple_class_bytes(
+        69,
+        0x0001,
+        "javax/management/FakeMBean",
+        "java/lang/Object",
+        &[],
+        &[],
+    );
+
+    write_jmod_file_zero_based(
+        &jdk_home.join("jmods/java.management.jmod"),
+        &[
+            ("classes/module-info.class", &mgmt_mod),
+            ("classes/javax/management/FakeMBean.class", &mbean),
+        ],
+    );
+
+    let probe = probe_with_deps(&dir, Some(jdk_home), Release::JAVA_25, vec![]);
+    let (index, _) = load_classpath(&probe);
+
+    assert!(index.modules.contains_key("java.management"));
+    assert!(index.type_by_fqn("javax.management.FakeMBean").is_some());
 }
 
 #[test]
