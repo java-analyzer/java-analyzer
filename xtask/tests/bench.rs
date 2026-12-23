@@ -632,6 +632,7 @@ fn end_to_end_four_phase_benchmark_against_java_analyzer_lsp() {
         "type_def",
         "doc_symbol_small",
         "doc_symbol_large",
+        "workspace_symbol",
         "impl_simple",
         "impl_deep",
         "impl_wide",
@@ -670,14 +671,15 @@ fn end_to_end_four_phase_benchmark_against_java_analyzer_lsp() {
     }
 
     // Unsupported operations in `java-analyzer` must be gated to N/A (`Unsupported`).
-    for op in ["workspace_symbol", "signature_help"] {
-        let stats = res.ops.get(op).unwrap_or_else(|| panic!("missing op {op}"));
-        assert_eq!(
-            stats.status,
-            OpStatus::Unsupported,
-            "expected {op} unsupported"
-        );
-    }
+    let sig_help = res
+        .ops
+        .get("signature_help")
+        .unwrap_or_else(|| panic!("missing op signature_help"));
+    assert_eq!(
+        sig_help.status,
+        OpStatus::Unsupported,
+        "expected signature_help unsupported"
+    );
 
     let md = fs::read_to_string(&md_out).unwrap();
     assert!(md.contains("plain-small"));
