@@ -7,9 +7,11 @@ import { describe, it } from "node:test";
 import {
   buildAssetName,
   buildExtractedBinaryRelativePath,
+  installedMatchesSpec,
   isUpdateNeeded,
   parseBuildInfo,
   parseSha256Sums,
+  parseVersionSpec,
   releaseApiUrl,
   resolvePlatformTarget,
   shouldCheckForUpdates,
@@ -154,14 +156,43 @@ describe("isUpdateNeeded and release metadata", () => {
     );
   });
 
-  it("builds channel URLs, parses BUILD_INFO.json, and checks throttle intervals", () => {
+  it("parses version specs, builds release URLs, parses BUILD_INFO.json, and checks throttle intervals", () => {
+    assert.deepEqual(parseVersionSpec(undefined), { kind: "latest" });
+    assert.deepEqual(parseVersionSpec(""), { kind: "latest" });
+    assert.deepEqual(parseVersionSpec("latest"), { kind: "latest" });
+    assert.deepEqual(parseVersionSpec("stable"), { kind: "latest" });
+    assert.deepEqual(parseVersionSpec("nightly"), { kind: "nightly" });
+    assert.deepEqual(parseVersionSpec("path"), { kind: "path" });
+    assert.deepEqual(parseVersionSpec("0.1.0"), { kind: "tag", tag: "v0.1.0" });
+    assert.deepEqual(parseVersionSpec("v0.2.0-rc.1"), {
+      kind: "tag",
+      tag: "v0.2.0-rc.1",
+    });
+    assert.throws(() => parseVersionSpec("bogus"));
+
+    assert.equal(installedMatchesSpec({ tag: "v0.1.0" }, { kind: "latest" }), true);
+    assert.equal(installedMatchesSpec({ tag: "nightly" }, { kind: "latest" }), false);
+    assert.equal(installedMatchesSpec({ tag: "nightly" }, { kind: "nightly" }), true);
     assert.equal(
-      releaseApiUrl("stable"),
+      installedMatchesSpec({ tag: "v0.1.0" }, { kind: "tag", tag: "v0.1.0" }),
+      true,
+    );
+    assert.equal(
+      installedMatchesSpec({ tag: "v0.2.0" }, { kind: "tag", tag: "v0.1.0" }),
+      false,
+    );
+
+    assert.equal(
+      releaseApiUrl({ kind: "latest" }),
       "https://api.github.com/repos/java-analyzer/java-analyzer/releases/latest",
     );
     assert.equal(
-      releaseApiUrl("nightly"),
+      releaseApiUrl({ kind: "nightly" }),
       "https://api.github.com/repos/java-analyzer/java-analyzer/releases/tags/nightly",
+    );
+    assert.equal(
+      releaseApiUrl({ kind: "tag", tag: "v0.1.0" }),
+      "https://api.github.com/repos/java-analyzer/java-analyzer/releases/tags/v0.1.0",
     );
     assert.deepEqual(
       parseBuildInfo(

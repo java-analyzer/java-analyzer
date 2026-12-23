@@ -46,15 +46,29 @@
           "default": [],
           "description": "Extra command line arguments passed to the server."
         },
-        "javaAnalyzer.updates.channel": {
-          "type": "string",
-          "enum": [
-            "stable",
-            "nightly",
-            "off"
+        "javaAnalyzer.server.version": {
+          "default": "latest",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "latest",
+                "nightly",
+                "path"
+              ],
+              "enumDescriptions": [
+                "Automatically download and update the latest stable release from GitHub Releases.",
+                "Track the rolling nightly prerelease from GitHub Releases.",
+                "Use the java-analyzer binary found on your OS PATH (disables GitHub downloads)."
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$",
+              "description": "Pin a specific GitHub Release tag (for example, v0.1.0)."
+            }
           ],
-          "default": "stable",
-          "description": "Release channel for automatic java-analyzer binary downloads and background updates."
+          "markdownDescription": "Version or source of `java-analyzer` to use when `javaAnalyzer.server.path` is empty: `\"latest\"` (stable, default), `\"nightly\"`, a release tag like `\"v0.1.0\"`, or `\"path\"` (use OS `PATH`)."
         },
         "javaAnalyzer.trace.server": {
           "type": "string",

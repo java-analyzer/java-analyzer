@@ -5,8 +5,53 @@ import * as path from "node:path";
 export const GITHUB_REPO = "java-analyzer/java-analyzer";
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
 
-export type UpdateChannel = "stable" | "nightly" | "off";
+export type VersionSpec =
+  | { kind: "latest" }
+  | { kind: "nightly" }
+  | { kind: "path" }
+  | { kind: "tag"; tag: string };
+export type ManagedVersionSpec = Exclude<VersionSpec, { kind: "path" }>;
 export type ArchiveExt = "tar.gz" | "zip";
+
+const SEMVER_TAG_RE = /^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
+
+export function parseVersionSpec(raw: string | undefined): VersionSpec {
+  const trimmed = (raw ?? "").trim();
+  if (trimmed === "" || trimmed === "latest" || trimmed === "stable") {
+    return { kind: "latest" };
+  }
+  if (trimmed === "nightly") {
+    return { kind: "nightly" };
+  }
+  if (trimmed === "path") {
+    return { kind: "path" };
+  }
+  if (SEMVER_TAG_RE.test(trimmed)) {
+    return {
+      kind: "tag",
+      tag: trimmed.startsWith("v") ? trimmed : `v${trimmed}`,
+    };
+  }
+  throw new Error(
+    `Invalid javaAnalyzer.server.version "${trimmed}": expected "latest", "nightly", "path", or a release tag like "v0.1.0".`,
+  );
+}
+
+export function installedMatchesSpec(
+  installed: { tag: string } | undefined,
+  spec: ManagedVersionSpec,
+): boolean {
+  if (!installed) {
+    return false;
+  }
+  if (spec.kind === "nightly") {
+    return installed.tag === "nightly";
+  }
+  if (spec.kind === "tag") {
+    return installed.tag === spec.tag;
+  }
+  return installed.tag !== "nightly";
+}
 
 export interface PlatformTarget {
   triple: string;
@@ -85,9 +130,12 @@ export function buildExtractedBinaryRelativePath(
   return path.join(`java-analyzer-${tag}-${triple}`, binName);
 }
 
-export function releaseApiUrl(channel: Exclude<UpdateChannel, "off">): string {
-  if (channel === "nightly") {
+export function releaseApiUrl(spec: ManagedVersionSpec): string {
+  if (spec.kind === "nightly") {
     return `${GITHUB_API_BASE}/releases/tags/nightly`;
+  }
+  if (spec.kind === "tag") {
+    return `${GITHUB_API_BASE}/releases/tags/${encodeURIComponent(spec.tag)}`;
   }
   return `${GITHUB_API_BASE}/releases/latest`;
 }

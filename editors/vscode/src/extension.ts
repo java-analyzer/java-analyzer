@@ -12,13 +12,16 @@ import {
   ArchiveExt,
   BuildInfo,
   InstalledServerMeta,
+  ManagedVersionSpec,
   PlatformTarget,
-  UpdateChannel,
+  VersionSpec,
   buildAssetName,
   buildExtractedBinaryRelativePath,
+  installedMatchesSpec,
   isUpdateNeeded,
   parseBuildInfo,
   parseSha256Sums,
+  parseVersionSpec,
   releaseApiUrl,
   resolvePlatformTarget,
   shouldCheckForUpdates,
@@ -217,7 +220,7 @@ async function extractArchive(
 }
 
 async function fetchRemoteReleasePlan(
-  channel: Exclude<UpdateChannel, "off">,
+  spec: ManagedVersionSpec,
 ): Promise<RemoteReleasePlan> {
   const target = resolvePlatformTarget(process.platform, process.arch);
   if (!target) {
@@ -227,7 +230,7 @@ async function fetchRemoteReleasePlan(
   }
 
   const release = await fetchJson<GithubReleaseResponse>(
-    releaseApiUrl(channel),
+    releaseApiUrl(spec),
   );
   const tag = release.tag_name;
   const assetName = buildAssetName(tag, target.triple, target.archiveExt);
@@ -348,9 +351,15 @@ function getExplicitServerPath(): string {
   return config.get<string>("server.path", "").trim();
 }
 
-function getUpdateChannel(): UpdateChannel {
+function getVersionSpec(): VersionSpec {
   const config = vscode.workspace.getConfiguration("javaAnalyzer");
-  return config.get<UpdateChannel>("updates.channel", "stable");
+  const raw = config.get<string>("server.version", "latest");
+  try {
+    return parseVersionSpec(raw);
+  } catch (err) {
+    logWarn(`${err}; falling back to "latest".`);
+    return { kind: "latest" };
+  }
 }
 
 function createClient(command: string): LanguageClient {
@@ -394,9 +403,10 @@ async function stopClient(): Promise<void> {
 
 async function installInitialServerWithProgress(
   context: vscode.ExtensionContext,
-  channel: Exclude<UpdateChannel, "off">,
+  spec: ManagedVersionSpec,
 ): Promise<InstalledServerMeta | undefined> {
   const serverRoot = getServerRoot(context);
+  const label = spec.kind === "tag" ? spec.tag : spec.kind;
   return vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
@@ -405,8 +415,8 @@ async function installInitialServerWithProgress(
     },
     async (progress) => {
       try {
-        progress.report({ message: `Checking ${channel} release` });
-        const plan = await fetchRemoteReleasePlan(channel);
+        progress.report({ message: `Checking ${label} release` });
+        const plan = await fetchRemoteReleasePlan(spec);
         const buildInfo = await fetchRemoteBuildInfo(plan);
         progress.report({ message: `Installing ${plan.tag}` });
         const meta = await downloadAndInstallRelease(
@@ -446,11 +456,11 @@ async function checkAndApplyUpdate(
     return;
   }
 
-  const channel = getUpdateChannel();
-  if (channel === "off") {
+  const spec = getVersionSpec();
+  if (spec.kind === "path") {
     if (options.manual) {
       void vscode.window.showInformationMessage(
-        'java-analyzer automatic updates are disabled ("javaAnalyzer.updates.channel": "off").',
+        'java-analyzer is configured to use OS PATH ("javaAnalyzer.server.version": "path"); automatic updates are skipped.',
       );
     }
     return;
@@ -459,7 +469,7 @@ async function checkAndApplyUpdate(
   const serverRoot = getServerRoot(context);
   const run = async (): Promise<InstalledServerMeta | undefined> => {
     const installed = await readInstalledMeta(serverRoot);
-    const plan = await fetchRemoteReleasePlan(channel);
+    const plan = await fetchRemoteReleasePlan(spec);
     const buildInfo =
       plan.tag === "nightly" || !installed || installed.tag !== plan.tag
         ? await fetchRemoteBuildInfo(plan)
@@ -526,24 +536,34 @@ async function resolveCommandForStart(
     return { command: explicit, shouldCheckBackgroundUpdate: false };
   }
 
+  const spec = getVersionSpec();
+  if (spec.kind === "path") {
+    return { command: FALLBACK_BINARY, shouldCheckBackgroundUpdate: false };
+  }
+
   const serverRoot = getServerRoot(context);
-  const channel = getUpdateChannel();
   const installed = await readInstalledMeta(serverRoot);
-  if (installed) {
+  if (installed && installedMatchesSpec(installed, spec)) {
     return {
       command: installed.binaryPath,
-      shouldCheckBackgroundUpdate: channel !== "off",
+      shouldCheckBackgroundUpdate:
+        spec.kind === "latest" || spec.kind === "nightly",
     };
   }
 
-  if (channel !== "off") {
-    const downloaded = await installInitialServerWithProgress(context, channel);
-    if (downloaded) {
-      return {
-        command: downloaded.binaryPath,
-        shouldCheckBackgroundUpdate: false,
-      };
-    }
+  const downloaded = await installInitialServerWithProgress(context, spec);
+  if (downloaded) {
+    return {
+      command: downloaded.binaryPath,
+      shouldCheckBackgroundUpdate: false,
+    };
+  }
+
+  if (installed) {
+    return {
+      command: installed.binaryPath,
+      shouldCheckBackgroundUpdate: false,
+    };
   }
 
   return { command: FALLBACK_BINARY, shouldCheckBackgroundUpdate: false };

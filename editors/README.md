@@ -27,15 +27,19 @@ Requires the Java language to be available (install the **Java** extension in Ze
 
 Binary resolution order:
 1. Explicit `lsp.java-analyzer.binary.path` setting if configured.
-2. `java-analyzer` found on `PATH`.
-3. Automatic download and caching of the latest release from `java-analyzer/java-analyzer` GitHub Releases (pruning older cached versions automatically).
+2. `lsp.java-analyzer.settings.version`:
+   - `"latest"` (default): automatic download of the latest stable GitHub Release (falling back to cached local binary or `PATH` if offline).
+   - `"nightly"`: rolling `nightly` prerelease, refreshed automatically via `build-info.json` commit comparison.
+   - `"vX.Y.Z"` (or `"X.Y.Z"`): pinned GitHub Release tag.
+   - `"path"`: use `java-analyzer` found on OS `PATH` only (never contacts GitHub).
 
-To override the binary path:
+To override the binary path or pin a version:
 
 ```json
 {
   "lsp": {
     "java-analyzer": {
+      "settings": { "version": "latest" },
       "binary": { "path": "/abs/path/to/java-analyzer" }
     }
   }
@@ -66,12 +70,12 @@ npm run package        # produces java-analyzer-0.1.0.vsix
 code --install-extension java-analyzer-0.1.0.vsix
 ```
 
-When `javaAnalyzer.server.path` is empty (the default), the extension automatically downloads the matching platform archive from `java-analyzer/java-analyzer` GitHub Releases, verifies its SHA-256 checksum against `SHA256SUMS`, caches it in extension global storage, and checks for updates in the background (falling back to `java-analyzer` on `PATH` if offline or updates are disabled).
+When `javaAnalyzer.server.path` is empty (the default), `javaAnalyzer.server.version` controls which `java-analyzer` release is used: `"latest"` (default, stable GitHub Release), `"nightly"` (rolling prerelease), `"vX.Y.Z"` (pinned release tag), or `"path"` (OS `PATH` only). Managed downloads verify SHA-256 checksums against `SHA256SUMS`, cache in extension global storage, and check for updates in the background on `"latest"` / `"nightly"` (falling back to cached binaries or `PATH` when offline).
 
 Settings:
-- `javaAnalyzer.server.path`: Explicit path override (leave empty `""` for auto-managed download / `PATH`).
+- `javaAnalyzer.server.path`: Explicit path override (leave empty `""` to use `javaAnalyzer.server.version`).
+- `javaAnalyzer.server.version`: `"latest"` (default), `"nightly"`, a release tag like `"v0.1.0"`, or `"path"`.
 - `javaAnalyzer.server.args`: Extra command line arguments passed to the server.
-- `javaAnalyzer.updates.channel`: `"stable"` (default), `"nightly"`, or `"off"`.
 - `javaAnalyzer.trace.server`: `"off"`, `"messages"`, or `"verbose"`.
 
 Commands:
