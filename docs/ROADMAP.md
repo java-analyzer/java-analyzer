@@ -12,11 +12,11 @@ Prior to `v1.0.0`, minor `0.x.0` milestones track cohesive user-facing capabilit
 | Milestone | Theme | Specs & Deliverables | Status |
 |-----------|-------|----------------------|--------|
 | **`v0.1.0`** | **Core Semantic Engine & Fast Navigation** | **0001–0009** (done), **0017–0018** (done), **0020 Phase A** (done), **0021 Phase 1** (done), **0022** (done), Zed/VSCode/Neovim/Helix clients | Released |
-| **`v0.2.0`** | **Authoring Essentials & Public Docs Portal** | **0010** (done), **0011** (done), **0019** (Astro/Starlight GitHub Pages site & Diátaxis docs) | In Progress |
+| **`v0.2.0`** | **Authoring Essentials & Public Docs Portal** | **0010** (done), **0011** (done), **0015 Phase 1** (Local Maven/Gradle/Coursier/Ivy JAR & `-sources.jar` resolution), **0019** (Astro/Starlight GitHub Pages site & Diátaxis docs) | In Progress |
 | **`v0.3.0`** | **Live Typechecking, Null-Safety & Quick-Fixes** | **0012** (Semantic Diagnostics, Quick-Fix Code Actions, New Java Type Templates), **0020 Phase B** (Semantic Diagnostic Conformance), **0021 Phase 2** (Null-Safety Inspections) | Planned |
 | **`v0.4.0`** | **Rich Editor Ergonomics** | **0013** (`signatureHelp`, `inlayHint` for `var`/chains/params, `semanticTokens/full`, `foldingRange`) | Planned |
 | **`v0.5.0`** | **Native Java Formatter (`java-fmt`)** | **0014** (`crates/java-fmt` pure CST library + `crates/java-fmt-cli` shipping `java-fmt`, `google-java-format`, `palantir-java-format` entrypoints + LSP `formatting` / `rangeFormatting`) | Planned |
-| **`v0.6.0`** | **Build Ecosystem, Watching & Scale** | **0015** (Maven/Gradle/Ivy/Coursier cache resolution, `didChangeWatchedFiles`, Bazel/Mill/sbt/JBang, `usage-config` unification), **0016** (Incremental sync, cancellation, `$/progress`, client packaging) | Planned |
+| **`v0.6.0`** | **Build Ecosystem, Watching & Scale** | **0015 Phases 2–3** (`didChangeWatchedFiles`, optional bytecode view & opt-in `-sources.jar` fetch; Phase 1 pulled into `v0.2.0`, Bazel/Mill/sbt/Elide/JBang & `usage-config` done), **0016** (Incremental sync, cancellation, `$/progress`, client packaging) | Planned |
 | **`v1.0.0`** | **Production Readiness, Human Audit & Stability Guarantee** | **Full-codebase manual human audit & hand-coded validation sign-off** ([release-human-audit-gate.md](plans/release-human-audit-gate.md)), corpus burn-in, 9-repo benchmark sign-off, published editor marketplace extensions, and **config/CLI backwards-compatibility guarantee** | Target (Blocked on Manual Audit) |
 
 ---
@@ -130,11 +130,10 @@ flowchart LR
 ## Phase 3: Ecosystem, Build Tools & Scale (`java-analyzer` + `editors/`) — Target: `v0.6.0` → `v1.0.0`
 *Goal: Smooth experience on large multi-module repositories, diverse build systems, and `1.0` stability.*
 
-- **Spec 0015 — Dependency Resolution, File Watching & Build Tool Parity** `[v0.6.0]`
-  - Resolve Maven/Ivy/Gradle/Git coordinates (and external parent POMs) from local caches (`~/.m2`, `~/.gradle`, Coursier) and `classpath_command`.
-  - Live `workspace/didChangeWatchedFiles` re-probing when manifests, `.java-analyzer.toml`, or `package-info.java` change on disk.
-  - Unify `.java-analyzer.toml`, CLI flags, and env vars via `usage-config` ([usage-config-followups.md](plans/usage-config-followups.md)).
-  - Remaining Spec 0004 follow-ups: Bazel, Mill, sbt, Elide, and JBang manifest introspectors, plus the inline readline/widget TUI for `java-analyzer configure`.
+- **Spec 0015 — Dependency Resolution, Binary Sources & Live File Watching** `[v0.2.0 Phase 1 / v0.6.0 Phases 2–3]` *(Accepted in [0015-dependency-resolution-and-file-watching.md](specs/0015-dependency-resolution-and-file-watching.md))*
+  - **Phase 1 (`v0.2.0`):** Resolve Maven/Ivy/Gradle/Coursier coordinates (and transitive local `.pom` closure) from local caches (`~/.m2`, `~/.gradle`, Coursier, `~/.ivy2`), discover companion `*-sources.jar` / `*-javadoc.jar` across flat and hashed layouts, and execute `classpath_command`.
+  - **Phases 2–3 (`v0.6.0`):** Configurable `binary_view` (`stub` / `bytecode`), optional `Show Bytecode`, opt-in `-sources.jar` fetch, and live `workspace/didChangeWatchedFiles` re-probing.
+  - Already landed on `main`: Tier 2 manifest introspectors (Bazel, Mill, sbt, Elide, JBang) and `usage-config` unification ([usage-config-followups.md](plans/usage-config-followups.md)); remaining Spec 0004 follow-up is the inline readline/widget TUI for `java-analyzer configure`.
 - **Spec 0016 — Scale, Responsiveness & Editor Polish** `[v0.6.0]`
   - `TextDocumentSyncKind::INCREMENTAL`, request cancellation, background indexing `$/progress` notifications.
   - Packaging & polish for Zed, VSCode, Neovim, and Helix clients ahead of **`v1.0.0`**.
