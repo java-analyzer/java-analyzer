@@ -86,11 +86,21 @@ java-analyzer/
 │   ├── tsconfig.json
 │   └── src/
 │       ├── index.ts             # Thin @object / @func entrypoint facade
-│       ├── config.ts            # Image constants, ignore filters, corpus manifests
-│       ├── toolchains.ts        # Rust & Node containers + shared CacheVolumes
-│       ├── corpora.ts           # Content-addressed tarball unpackers & workspace-corpus
-│       ├── conformance.ts       # Parser/diag conformance & CONFORMANCE.md assembly
-│       └── release.ts           # Static musl archives, VSIX, and git-cliff notes
+│       ├── pipelines/           # High-level multi-step workflows
+│       │   ├── ci.ts            # Parallel Rust, Zed, and VS Code checks
+│       │   ├── conformance.ts   # Parser/experimental/corpus fan-outs & report assembly
+│       │   └── release.ts       # Static musl dist & git-cliff release notes
+│       ├── jobs/                # Individual pipeline nodes (actions/jobs)
+│       │   ├── build.ts         # Release binary compilation & resolution
+│       │   ├── checks.ts        # Workspace/Zed/VS Code verification jobs
+│       │   ├── conformance.ts   # Corpus evaluation, shard merge, diag & report jobs
+│       │   └── release.ts       # Musl compile/package/smoke, VSIX & changelog jobs
+│       └── utils/               # Shared config, containers, archives & selectors
+│           ├── archive.ts       # Content-addressed tarball fetching & GitHub ref SHAs
+│           ├── async.ts         # Bounded concurrency fan-out helper
+│           ├── config.ts        # Image constants, ignore filters, corpus manifests
+│           ├── containers.ts    # Reusable container builders & CacheVolumes
+│           └── selectors.ts     # JDK/corpus selectors & target/tag resolution
 ├── mise.toml                    # Thin wrappers calling `dagger call ...` + host-native bench/release-prep/dist
 └── .github/workflows/
     ├── ci.yml                   # Single `dagger call ci` job

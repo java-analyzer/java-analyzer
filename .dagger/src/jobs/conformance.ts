@@ -1,31 +1,24 @@
 /**
- * Parser conformance, diagnostic conformance, and unified CONFORMANCE.md assembly.
+ * Individual conformance evaluation, inspection, merge, and report assembly jobs.
  */
 import { dag, Directory, File, Secret } from "@dagger.io/dagger"
+import { detectArchiveTopLines, fetchArchive } from "../utils/archive.js"
 import {
-  IMAGES,
+  ExperimentalTarget,
   JDK_RELEASES,
   JdkReleaseEntry,
   PINNED_CORPORA,
-} from "./config.js"
-import {
-  detectArchiveTopLines,
-  fetchArchive,
-  mapWithConcurrency,
-  parseJdkSelector,
-  resolveGithubBranchShas,
-  resolveJdkTag,
-  selectExperimentalTargets,
-} from "./corpora.js"
-import { WorkspaceChecks } from "./toolchains.js"
+  WorkspaceRepo,
+} from "../utils/config.js"
+import { javaAnalyzerContainer, xtaskContainer } from "../utils/containers.js"
+import { resolveJdkTag } from "../utils/selectors.js"
+import { WorkspaceChecks } from "./checks.js"
 
-const PREVIEW_VARIANT_MODES = new Set(["auto", "all", "none"])
-
-function evaluatePinnedCorpora(xtaskBin: File, githubToken?: Secret): File {
-  let container = dag
-    .container()
-    .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
+/**
+ * Evaluates parser conformance against all pinned library corpora.
+ */
+export function evaluatePinnedCorpora(xtaskBin: File, githubToken?: Secret): File {
+  let container = xtaskContainer(xtaskBin)
 
   const unpackLines: string[] = ["mkdir -p /stage /out"]
   const validArgs: string[] = []
@@ -54,7 +47,10 @@ function evaluatePinnedCorpora(xtaskBin: File, githubToken?: Secret): File {
   return container.withExec(["sh", "-ec", script]).file("/out/report.json")
 }
 
-function evaluateJdkRelease(
+/**
+ * Evaluates parser conformance against a single OpenJDK release tag and optional preview jtreg suite.
+ */
+export function evaluateJdkRelease(
   xtaskBin: File,
   entry: JdkReleaseEntry,
   includePreview: boolean,
@@ -92,25 +88,52 @@ function evaluateJdkRelease(
     "rm -rf /stage",
   ].join("\n")
 
-  return dag
-    .container()
-    .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
+  return xtaskContainer(xtaskBin)
     .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
     .withExec(["sh", "-ec", script])
     .file("/out/report.json")
     .sync()
 }
 
-function mergeReportShards(
+/**
+ * Evaluates parser conformance against a single experimental OpenJDK branch target (`jdk-head`, `valhalla`).
+ */
+export function evaluateExperimentalTarget(
+  xtaskBin: File,
+  target: ExperimentalTarget,
+  sha?: string,
+  githubToken?: Secret,
+): Promise<File> {
+  const archiveUrl = sha
+    ? `https://github.com/${target.slug}/archive/${sha}.tar.gz`
+    : `https://github.com/${target.slug}/archive/refs/heads/${target.branch}.tar.gz`
+
+  const script = [
+    "mkdir -p /stage /out",
+    ...detectArchiveTopLines("/tmp/archive.tar.gz", target.id),
+    `tar -xzf /tmp/archive.tar.gz -C /stage "$top/${target.srcSubdir}" "$top/${target.previewJtregSubdir}"`,
+    `mv "/stage/$top/${target.srcSubdir}" /stage/src`,
+    `mv "/stage/$top/${target.previewJtregSubdir}" /stage/preview`,
+    `/usr/local/bin/xtask conformance --valid "${target.id}-src=/stage/src@${target.release}+preview" --preview-jtreg "${target.id}-preview=/stage/preview@${target.release}+preview" --out /out`,
+    "rm -rf /stage",
+  ].join("\n")
+
+  return xtaskContainer(xtaskBin)
+    .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
+    .withExec(["sh", "-ec", script])
+    .file("/out/report.json")
+    .sync()
+}
+
+/**
+ * Merges individual parser conformance `report.json` shards via `xtask conformance --merge`.
+ */
+export function mergeReportShards(
   xtaskBin: File,
   shards: readonly { id: string; file: File }[],
   outDir: string,
 ): Directory {
-  let merger = dag
-    .container()
-    .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
+  let merger = xtaskContainer(xtaskBin)
 
   const mergeArgs: string[] = []
   for (const shard of shards) {
@@ -130,44 +153,9 @@ function mergeReportShards(
     .directory(outDir)
 }
 
-export async function runParserConformance(
-  xtaskBin: File,
-  jdkSpec: string,
-  previewVariants = "auto",
-  includePinned = true,
-  githubToken?: Secret,
-): Promise<Directory> {
-  const previewMode = previewVariants.trim() || "auto"
-  if (!PREVIEW_VARIANT_MODES.has(previewMode)) {
-    throw new Error(
-      `Invalid previewVariants '${previewVariants}'; expected 'auto', 'all', or 'none'`,
-    )
-  }
-
-  const entries = parseJdkSelector(jdkSpec, "latest")
-  const pinnedPromise = includePinned
-    ? evaluatePinnedCorpora(xtaskBin, githubToken).sync()
-    : undefined
-  const jdkShards = await mapWithConcurrency(entries, 2, async (entry) => {
-    const includePreview =
-      previewMode !== "none" &&
-      Boolean(entry.langtoolsSubdir) &&
-      (previewMode === "all" || entry.release >= 12)
-    const file = await evaluateJdkRelease(
-      xtaskBin,
-      entry,
-      includePreview,
-      githubToken,
-    )
-    return { id: `jdk-${entry.release}`, file }
-  })
-  const shards = pinnedPromise
-    ? [{ id: "libs", file: await pinnedPromise }, ...jdkShards]
-    : jdkShards
-
-  return mergeReportShards(xtaskBin, shards, "/out/conformance")
-}
-
+/**
+ * Reads sorted `*.json` shard files from `parserShardsDir` and merges them into `/out/conformance`.
+ */
 export async function mergeParserShardDirectory(
   xtaskBin: File,
   parserShardsDir: Directory,
@@ -185,52 +173,16 @@ export async function mergeParserShardDirectory(
   return mergeReportShards(xtaskBin, shards, "/out/conformance")
 }
 
-export async function runExperimentalConformance(
-  xtaskBin: File,
-  targetsSpec: string,
-  githubToken?: Secret,
-): Promise<Directory> {
-  const targets = selectExperimentalTargets(targetsSpec)
-  const shas = await resolveGithubBranchShas(targets)
-
-  const targetShards = await mapWithConcurrency(targets, 4, async (t) => {
-    const sha = shas.get(t.id)
-    const archiveUrl = sha
-      ? `https://github.com/${t.slug}/archive/${sha}.tar.gz`
-      : `https://github.com/${t.slug}/archive/refs/heads/${t.branch}.tar.gz`
-
-    const script = [
-      "mkdir -p /stage /out",
-      ...detectArchiveTopLines("/tmp/archive.tar.gz", t.id),
-      `tar -xzf /tmp/archive.tar.gz -C /stage "$top/${t.srcSubdir}" "$top/${t.previewJtregSubdir}"`,
-      `mv "/stage/$top/${t.srcSubdir}" /stage/src`,
-      `mv "/stage/$top/${t.previewJtregSubdir}" /stage/preview`,
-      `/usr/local/bin/xtask conformance --valid "${t.id}-src=/stage/src@${t.release}+preview" --preview-jtreg "${t.id}-preview=/stage/preview@${t.release}+preview" --out /out`,
-      "rm -rf /stage",
-    ].join("\n")
-
-    const file = await dag
-      .container()
-      .from(IMAGES.debianSlim)
-      .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
-      .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
-      .withExec(["sh", "-ec", script])
-      .file("/out/report.json")
-      .sync()
-
-    return { id: t.id, file }
-  })
-
-  return mergeReportShards(xtaskBin, targetShards, "/out/conformance-experimental")
-}
-
-export async function runDiagConformance(
+/**
+ * Runs diagnostic conformance (`xtask diag-conformance`) against OpenJDK langtools jtreg fixtures.
+ */
+export function runDiagConformance(
   xtaskBin: File,
   phase: string,
   jdkSpec: string,
   githubToken?: Secret,
-): Promise<File> {
-  const jdkTag = await resolveJdkTag(jdkSpec)
+): File {
+  const jdkTag = resolveJdkTag(jdkSpec)
   const entry = JDK_RELEASES.find((r) => r.tag === jdkTag)
   const repo = entry?.repo ?? "openjdk/jdk"
   const archiveUrl = `https://github.com/${repo}/archive/refs/tags/${jdkTag}.tar.gz`
@@ -246,13 +198,55 @@ export async function runDiagConformance(
     "rm -rf /stage",
   ].join("\n")
 
-  return dag
-    .container()
-    .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
+  return xtaskContainer(xtaskBin)
     .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
     .withExec(["sh", "-ec", script, "--", selectedPhase])
     .file("/out/diagnostics.json")
+}
+
+export interface WorkspaceRepoInspection {
+  readonly id: string
+  readonly jsonFile: File
+  readonly elapsedMs: string
+}
+
+/**
+ * Fetches and inspects a single workspace-corpus Java repository, returning its JSON output and elapsed time.
+ */
+export async function inspectWorkspaceRepo(
+  javaAnalyzerBin: File,
+  repo: WorkspaceRepo,
+  sha?: string,
+  githubToken?: Secret,
+): Promise<WorkspaceRepoInspection> {
+  const archiveUrl = sha
+    ? `https://github.com/${repo.slug}/archive/${sha}.tar.gz`
+    : `https://github.com/${repo.slug}/archive/HEAD.tar.gz`
+
+  const inspectScript = [
+    "mkdir -p /stage /out",
+    "tar -xzf /tmp/archive.tar.gz -C /stage",
+    'repo_dir="$(find /stage -mindepth 1 -maxdepth 1 -type d | head -n 1)"',
+    'if [ -z "$repo_dir" ]; then echo "failed to find extracted repository directory" >&2; exit 1; fi',
+    'start_ms="$(date +%s%3N)"',
+    '/usr/local/bin/java-analyzer inspect --json --show-errors "$repo_dir" > /out/inspect.json',
+    'end_ms="$(date +%s%3N)"',
+    'printf \'%s\' "$((end_ms - start_ms))" > /out/elapsed.ms',
+    "rm -rf /stage",
+  ].join("\n")
+
+  const outDir = await javaAnalyzerContainer(javaAnalyzerBin)
+    .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
+    .withExec(["sh", "-ec", inspectScript])
+    .directory("/out")
+    .sync()
+
+  const elapsedMs = (await outDir.file("elapsed.ms").contents()).trim()
+  return {
+    id: repo.id,
+    jsonFile: outDir.file("inspect.json"),
+    elapsedMs,
+  }
 }
 
 export interface AssembleReportInput {
@@ -266,14 +260,14 @@ export interface AssembleReportInput {
   readonly strict: boolean
 }
 
+/**
+ * Renders `CONFORMANCE.md`, repo-root incremental report, and strict `verdict.txt` from shard outputs.
+ */
 export function assembleConformanceReport(input: AssembleReportInput): Directory {
   const rev = input.revision.trim() || "unknown"
   const reportJson = input.conformanceDir.file("report.json")
 
-  const baseContainer = dag
-    .container()
-    .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", input.xtaskBin, { permissions: 0o755 })
+  const baseContainer = xtaskContainer(input.xtaskBin)
     .withMountedFile("/in/report.json", reportJson)
     .withMountedFile("/in/diagnostics.json", input.diagnosticsFile)
     .withMountedDirectory("/in/workspace-corpus", input.workspaceCorpusDir)
@@ -340,16 +334,15 @@ export function assembleConformanceReport(input: AssembleReportInput): Directory
     .withFile("verdict.txt", verdictFile)
 }
 
+/**
+ * Compares a candidate `CONFORMANCE.md` against an existing baseline via `xtask report --update-if-changed`.
+ */
 export function syncMarkdownReport(
   xtaskBin: File,
   candidate: File,
   existing?: File,
 ): File {
-  let container = dag
-    .container()
-    .from(IMAGES.debianSlim)
-    .withFile("/usr/local/bin/xtask", xtaskBin, { permissions: 0o755 })
-    .withMountedFile("/in/candidate.md", candidate)
+  let container = xtaskContainer(xtaskBin).withMountedFile("/in/candidate.md", candidate)
 
   if (existing) {
     container = container.withFile("/out/CONFORMANCE.md", existing)

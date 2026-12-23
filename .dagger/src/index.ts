@@ -1,11 +1,14 @@
 /**
- * Dagger CI, conformance corpus, and Linux/VSIX release pipeline for java-analyzer.
+ * Dagger CI, conformance corpus, and Linux/VSIX release module entrypoint.
+ * Organized into:
+ * - `pipelines/`: high-level multi-step workflows
+ * - `jobs/`: individual pipeline nodes (build, check, conformance, release actions)
+ * - `utils/`: shared config, container builders, archive/GitHub helpers, and selectors
+ *
  * See docs/specs/0023-dagger-ci-and-release-pipeline.md.
  */
 import {
   argument,
-  CacheSharingMode,
-  dag,
   Directory,
   File,
   func,
@@ -13,32 +16,31 @@ import {
   Secret,
 } from "@dagger.io/dagger"
 import {
-  assembleConformanceReport,
-  mergeParserShardDirectory,
-  runDiagConformance,
-  runExperimentalConformance,
-  runParserConformance,
-  syncMarkdownReport,
-} from "./conformance.js"
+  buildReleaseBinsDir,
+  resolveJavaAnalyzerBin,
+  resolveXtaskBin,
+} from "./jobs/build.js"
+import { runRustCheck, runVscodeCheck, runZedCheck } from "./jobs/checks.js"
+import { runDiagConformance, syncMarkdownReport } from "./jobs/conformance.js"
+import { buildVscodeVsix } from "./jobs/release.js"
+import { runCiPipeline } from "./pipelines/ci.js"
+import {
+  runAssembleReportPipeline,
+  runChecksAndDiagPipeline,
+  runConformanceReportPipeline,
+  runExperimentalConformancePipeline,
+  runParserConformancePipeline,
+  runWorkspaceCorpusPipeline,
+} from "./pipelines/conformance.js"
+import {
+  runDistLinuxPipeline,
+  runReleaseNotesPipeline,
+} from "./pipelines/release.js"
 import {
   GIT_WORKSPACE_IGNORE,
   REPORT_WORKSPACE_IGNORE,
   WORKSPACE_IGNORE,
-} from "./config.js"
-import { runWorkspaceCorpus } from "./corpora.js"
-import {
-  buildAndTestLinuxDist,
-  buildReleaseNotes,
-  buildVscodeVsix,
-} from "./release.js"
-import {
-  buildReleaseBins,
-  buildReleaseBinsDir,
-  captureClippyAndTests,
-  rustBase,
-  rustWorkspace,
-  vscodeContainer,
-} from "./toolchains.js"
+} from "./utils/config.js"
 
 @object()
 export class JavaAnalyzer {
@@ -50,11 +52,7 @@ export class JavaAnalyzer {
     @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
     source: Directory,
   ): Promise<void> {
-    await Promise.all([
-      this.rustCheck(source),
-      this.zedCheck(source),
-      this.vscodeCheck(source),
-    ])
+    await runCiPipeline(source)
   }
 
   /**
@@ -65,19 +63,7 @@ export class JavaAnalyzer {
     @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
     source: Directory,
   ): Promise<void> {
-    await rustWorkspace(source, "ja-target-ci")
-      .withExec(["cargo", "run", "-p", "xtask", "--", "release-prep", "--check"])
-      .withExec([
-        "cargo",
-        "clippy",
-        "--workspace",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-      ])
-      .withExec(["cargo", "test", "--workspace", "--all-targets"])
-      .sync()
+    await runRustCheck(source)
   }
 
   /**
@@ -88,16 +74,7 @@ export class JavaAnalyzer {
     @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
     source: Directory,
   ): Promise<void> {
-    await rustBase()
-      .withMountedDirectory("/work/editors/zed", source.directory("editors/zed"))
-      .withWorkdir("/work/editors/zed")
-      .withMountedCache(
-        "/work/editors/zed/target",
-        dag.cacheVolume("ja-target-zed"),
-        { sharing: CacheSharingMode.Locked },
-      )
-      .withExec(["cargo", "test"])
-      .sync()
+    await runZedCheck(source)
   }
 
   /**
@@ -108,9 +85,7 @@ export class JavaAnalyzer {
     @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE })
     source: Directory,
   ): Promise<void> {
-    await vscodeContainer(source.directory("editors/vscode"))
-      .withExec(["npm", "test"])
-      .sync()
+    await runVscodeCheck(source)
   }
 
   /**
@@ -137,8 +112,8 @@ export class JavaAnalyzer {
     xtaskBin?: File,
     githubToken?: Secret,
   ): Promise<Directory> {
-    const xtask = xtaskBin ?? (await buildReleaseBins(source)).xtask
-    return runParserConformance(
+    const xtask = await resolveXtaskBin(source, xtaskBin)
+    return runParserConformancePipeline(
       xtask,
       jdkSpec,
       previewVariants,
@@ -157,8 +132,8 @@ export class JavaAnalyzer {
     targets = "all",
     githubToken?: Secret,
   ): Promise<Directory> {
-    const bins = await buildReleaseBins(source)
-    return runExperimentalConformance(bins.xtask, targets, githubToken)
+    const xtask = await resolveXtaskBin(source)
+    return runExperimentalConformancePipeline(xtask, targets, githubToken)
   }
 
   /**
@@ -173,7 +148,7 @@ export class JavaAnalyzer {
     xtaskBin?: File,
     githubToken?: Secret,
   ): Promise<File> {
-    const xtask = xtaskBin ?? (await buildReleaseBins(source)).xtask
+    const xtask = await resolveXtaskBin(source, xtaskBin)
     return runDiagConformance(xtask, phase, jdkSpec, githubToken)
   }
 
@@ -188,8 +163,8 @@ export class JavaAnalyzer {
     javaAnalyzerBin?: File,
     githubToken?: Secret,
   ): Promise<Directory> {
-    const bin = javaAnalyzerBin ?? (await buildReleaseBins(source)).javaAnalyzer
-    return runWorkspaceCorpus(bin, repos, githubToken)
+    const bin = await resolveJavaAnalyzerBin(source, javaAnalyzerBin)
+    return runWorkspaceCorpusPipeline(bin, repos, githubToken)
   }
 
   /**
@@ -204,20 +179,7 @@ export class JavaAnalyzer {
     xtaskBin?: File,
     githubToken?: Secret,
   ): Promise<Directory> {
-    const xtaskPromise = xtaskBin
-      ? Promise.resolve(xtaskBin)
-      : buildReleaseBins(source).then((b) => b.xtask)
-    const [checks, diagnosticsFile] = await Promise.all([
-      captureClippyAndTests(source),
-      xtaskPromise.then((xtask) =>
-        runDiagConformance(xtask, phase, jdkSpec, githubToken),
-      ),
-    ])
-    return dag
-      .directory()
-      .withNewFile("clippy.txt", `${checks.clippyStatus}\n`)
-      .withFile("test-output.txt", checks.testOutput)
-      .withFile("diagnostics.json", diagnosticsFile)
+    return runChecksAndDiagPipeline(source, phase, jdkSpec, xtaskBin, githubToken)
   }
 
   /**
@@ -234,23 +196,14 @@ export class JavaAnalyzer {
     revision = "unknown",
     xtaskBin?: File,
   ): Promise<Directory> {
-    const rustSource = source.withoutFile("CONFORMANCE.md")
-    const xtask = xtaskBin ?? (await buildReleaseBins(rustSource)).xtask
-    const conformanceDir = await mergeParserShardDirectory(xtask, parserShardsDir)
-    const rawClippy = (await checksAndDiagDir.file("clippy.txt").contents()).trim()
-    const clippyStatus: "pass" | "fail" = rawClippy === "pass" ? "pass" : "fail"
-    return assembleConformanceReport({
-      xtaskBin: xtask,
-      existingRootReport: source.file("CONFORMANCE.md"),
-      checks: {
-        clippyStatus,
-        testOutput: checksAndDiagDir.file("test-output.txt"),
-      },
-      conformanceDir,
-      diagnosticsFile: checksAndDiagDir.file("diagnostics.json"),
+    return runAssembleReportPipeline({
+      source,
+      parserShardsDir,
       workspaceCorpusDir,
-      revision,
+      checksAndDiagDir,
       strict,
+      revision,
+      xtaskBin,
     })
   }
 
@@ -267,32 +220,13 @@ export class JavaAnalyzer {
     previewVariants = "auto",
     githubToken?: Secret,
   ): Promise<Directory> {
-    const rustSource = source.withoutFile("CONFORMANCE.md")
-    const bins = await buildReleaseBins(rustSource)
-
-    const [checks, conformanceDir, diagnosticsFile, workspaceCorpusDir] =
-      await Promise.all([
-        captureClippyAndTests(rustSource),
-        runParserConformance(
-          bins.xtask,
-          jdkSpec,
-          previewVariants,
-          true,
-          githubToken,
-        ),
-        runDiagConformance(bins.xtask, "syntax", "latest", githubToken),
-        runWorkspaceCorpus(bins.javaAnalyzer, "", githubToken),
-      ])
-
-    return assembleConformanceReport({
-      xtaskBin: bins.xtask,
-      existingRootReport: source.file("CONFORMANCE.md"),
-      checks,
-      conformanceDir,
-      diagnosticsFile,
-      workspaceCorpusDir,
-      revision,
+    return runConformanceReportPipeline({
+      source,
       strict,
+      revision,
+      jdkSpec,
+      previewVariants,
+      githubToken,
     })
   }
 
@@ -309,7 +243,7 @@ export class JavaAnalyzer {
     existing?: File,
     xtaskBin?: File,
   ): Promise<File> {
-    const xtask = xtaskBin ?? (await buildReleaseBins(source)).xtask
+    const xtask = await resolveXtaskBin(source, xtaskBin)
     return syncMarkdownReport(xtask, candidate, existing)
   }
 
@@ -324,7 +258,7 @@ export class JavaAnalyzer {
     tag = "",
     commit = "",
   ): Promise<Directory> {
-    return buildAndTestLinuxDist(source, target, tag, commit)
+    return runDistLinuxPipeline(source, target, tag, commit)
   }
 
   /**
@@ -349,6 +283,6 @@ export class JavaAnalyzer {
     commit = "",
     repository = "java-analyzer/java-analyzer",
   ): Promise<File> {
-    return buildReleaseNotes(source, tag, commit, repository)
+    return runReleaseNotesPipeline(source, tag, commit, repository)
   }
 }

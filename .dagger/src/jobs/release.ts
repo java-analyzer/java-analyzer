@@ -1,93 +1,98 @@
 /**
- * Release packaging helpers: static Linux musl archives, VSIX, and git-cliff release notes.
+ * Release compilation, archive packaging, smoke-testing, VSIX, and changelog jobs.
  */
 import { CacheSharingMode, dag, Directory, File } from "@dagger.io/dagger"
-import { IMAGES } from "./config.js"
-import { rustBase, rustWorkspace, vscodeContainer } from "./toolchains.js"
+import { IMAGES } from "../utils/config.js"
+import {
+  gitCliffContainer,
+  rustBase,
+  rustWorkspace,
+  vscodeContainer,
+} from "../utils/containers.js"
+import { ReleaseBinaries } from "./build.js"
 
-async function detectHostMuslTarget(): Promise<string> {
-  const arch = (
-    await dag.container().from(IMAGES.alpine).withExec(["uname", "-m"]).stdout()
-  ).trim()
-  return arch === "aarch64" || arch === "arm64"
-    ? "aarch64-unknown-linux-musl"
-    : "x86_64-unknown-linux-musl"
-}
-
-async function resolveDefaultTag(source: Directory, tag: string): Promise<string> {
-  if (tag.trim() !== "") {
-    return tag.trim()
-  }
-  const cargoToml = await source.file("Cargo.toml").contents()
-  const match = cargoToml.match(/^version\s*=\s*"([^"]+)"/m)
-  if (!match?.[1]) {
-    throw new Error("Could not determine workspace version from Cargo.toml")
-  }
-  return `v${match[1]}`
-}
-
-export async function buildAndTestLinuxDist(
+/**
+ * Compiles static Linux `musl` `java-analyzer` for `target` alongside host `xtask`.
+ */
+export function compileLinuxMuslDistBins(
   source: Directory,
   target: string,
-  tag: string,
-  commit: string,
-): Promise<Directory> {
-  const resolvedTarget = target.trim() || (await detectHostMuslTarget())
-  const resolvedTag = await resolveDefaultTag(source, tag)
-
+): ReleaseBinaries {
   const compiled = rustBase()
     .withExec([
       "sh",
       "-ec",
       "apt-get update && apt-get install -y --no-install-recommends musl-tools && rm -rf /var/lib/apt/lists/*",
     ])
-    .withExec(["rustup", "target", "add", resolvedTarget])
+    .withExec(["rustup", "target", "add", target])
     .withMountedDirectory("/work", source)
     .withWorkdir("/work")
     .withMountedCache(
       "/work/target",
-      dag.cacheVolume(`ja-target-musl-${resolvedTarget}`),
+      dag.cacheVolume(`ja-target-musl-${target}`),
       { sharing: CacheSharingMode.Locked },
     )
     .withExec([
       "sh",
       "-ec",
-      `mkdir -p /out && cargo build --release --target "${resolvedTarget}" -p java-analyzer && cargo build --release -p xtask && cp "/work/target/${resolvedTarget}/release/java-analyzer" /out/java-analyzer && cp /work/target/release/xtask /out/xtask`,
+      `mkdir -p /out && cargo build --release --target "${target}" -p java-analyzer && cargo build --release -p xtask && cp "/work/target/${target}/release/java-analyzer" /out/java-analyzer && cp /work/target/release/xtask /out/xtask`,
     ])
 
+  return {
+    javaAnalyzer: compiled.file("/out/java-analyzer"),
+    xtask: compiled.file("/out/xtask"),
+  }
+}
+
+/**
+ * Packages the static `musl` binary, shell completions, `SHA256SUMS`, and `BUILD_INFO.json` via `xtask dist`.
+ */
+export function packageLinuxDist(
+  source: Directory,
+  bins: ReleaseBinaries,
+  target: string,
+  tag: string,
+  commit: string,
+): Directory {
   let packager = dag
     .container()
     .from(IMAGES.debianSlim)
     .withMountedDirectory("/work", source)
     .withWorkdir("/work")
-    .withFile("/usr/local/bin/xtask", compiled.file("/out/xtask"), {
-      permissions: 0o755,
-    })
-    .withMountedFile("/in/java-analyzer", compiled.file("/out/java-analyzer"))
+    .withFile("/usr/local/bin/xtask", bins.xtask, { permissions: 0o755 })
+    .withMountedFile("/in/java-analyzer", bins.javaAnalyzer)
 
   if (commit.trim() !== "") {
     packager = packager.withEnvVariable("GITHUB_SHA", commit.trim())
   }
 
-  const distDir = packager
+  return packager
     .withExec([
       "/usr/local/bin/xtask",
       "dist",
       "--bin-path",
       "/in/java-analyzer",
       "--target",
-      resolvedTarget,
+      target,
       "--tag",
-      resolvedTag,
+      tag,
       "--out-dir",
       "/out/dist",
     ])
     .directory("/out/dist")
+}
 
-  const stem = `java-analyzer-${resolvedTag}-${resolvedTarget}`
+/**
+ * Smoke-tests the unpacked static `musl` archive and `SHA256SUMS` inside clean Alpine (zero glibc).
+ */
+export function smokeTestLinuxDist(
+  distDir: Directory,
+  target: string,
+  tag: string,
+): Directory {
+  const stem = `java-analyzer-${tag}-${target}`
   const archiveName = `${stem}.tar.gz`
 
-  // Smoke-test unpacked static musl archive and SHA256SUMS inside clean Alpine (zero glibc).
   return dag
     .container()
     .from(IMAGES.alpine)
@@ -104,6 +109,9 @@ export async function buildAndTestLinuxDist(
     .directory("/dist")
 }
 
+/**
+ * Compiles and packages the universal VS Code extension `.vsix`.
+ */
 export function buildVscodeVsix(source: Directory): File {
   return vscodeContainer(source.directory("editors/vscode"))
     .withExec(["npm", "run", "compile"])
@@ -111,48 +119,48 @@ export function buildVscodeVsix(source: Directory): File {
     .file("/tmp/java-analyzer.vsix")
 }
 
-export async function buildReleaseNotes(
+/**
+ * Verifies workspace release manifest versions match `v*` tag `resolvedTag`.
+ */
+export async function verifyReleaseManifests(
   gitSource: Directory,
-  tag: string,
-  commit: string,
+  resolvedTag: string,
+): Promise<void> {
+  await rustWorkspace(gitSource, "ja-target-ci")
+    .withExec([
+      "cargo",
+      "run",
+      "-p",
+      "xtask",
+      "--",
+      "release-prep",
+      resolvedTag.slice(1),
+      "--check",
+    ])
+    .sync()
+}
+
+/**
+ * Resolves `HEAD` commit SHA from `gitSource`.
+ */
+export async function resolveGitHeadSha(gitSource: Directory): Promise<string> {
+  return (
+    await gitCliffContainer(gitSource)
+      .withExec(["git", "rev-parse", "HEAD"])
+      .stdout()
+  ).trim()
+}
+
+/**
+ * Generates `release-notes.md` via `git-cliff` for tagged `v*` releases, rolling nightlies, or custom refs.
+ */
+export async function generateReleaseNotesFile(
+  gitSource: Directory,
+  resolvedTag: string,
+  sha: string,
   repository: string,
 ): Promise<File> {
-  const resolvedTag = tag.trim() || "nightly"
-  if (resolvedTag.startsWith("v")) {
-    await rustWorkspace(gitSource, "ja-target-ci")
-      .withExec([
-        "cargo",
-        "run",
-        "-p",
-        "xtask",
-        "--",
-        "release-prep",
-        resolvedTag.slice(1),
-        "--check",
-      ])
-      .sync()
-  }
-
-  let sha = commit.trim()
-  if (sha === "") {
-    sha = (
-      await dag
-        .container()
-        .from(IMAGES.gitCliff)
-        .withEntrypoint([])
-        .withMountedDirectory("/work", gitSource)
-        .withWorkdir("/work")
-        .withExec(["git", "rev-parse", "HEAD"])
-        .stdout()
-    ).trim()
-  }
-
-  const cliff = dag
-    .container()
-    .from(IMAGES.gitCliff)
-    .withEntrypoint([])
-    .withMountedDirectory("/work", gitSource)
-    .withWorkdir("/work")
+  const cliff = gitCliffContainer(gitSource)
 
   if (resolvedTag.startsWith("v")) {
     const tagExists =
@@ -187,9 +195,15 @@ export async function buildReleaseNotes(
       .withExec(["git-cliff", "--config", "cliff.toml", "--unreleased", "--strip", "footer"])
       .stdout()
       .catch(() => "")
-    return dag.directory().withNewFile("release-notes.md", header + changelog).file("release-notes.md")
+    return dag
+      .directory()
+      .withNewFile("release-notes.md", header + changelog)
+      .file("release-notes.md")
   }
 
   const fallback = `Release \`${resolvedTag}\` built from commit \`${sha}\` (https://github.com/${repository}/commit/${sha}).\n`
-  return dag.directory().withNewFile("release-notes.md", fallback).file("release-notes.md")
+  return dag
+    .directory()
+    .withNewFile("release-notes.md", fallback)
+    .file("release-notes.md")
 }
