@@ -76,6 +76,7 @@ Settings:
 - `javaAnalyzer.server.path`: Explicit path override (leave empty `""` to use `javaAnalyzer.server.version`).
 - `javaAnalyzer.server.version`: `"latest"` (default), `"nightly"`, a release tag like `"v0.1.0"`, or `"path"`.
 - `javaAnalyzer.server.args`: Extra command line arguments passed to the server.
+- `javaAnalyzer.conflictCheck.enabled`: Warn on startup if another Java LSP extension (e.g. `redhat.java`) is active (`true` by default; set to `false` in workspace settings via **Don't Ask Again**).
 - `javaAnalyzer.trace.server`: `"off"`, `"messages"`, or `"verbose"`.
 
 Commands:

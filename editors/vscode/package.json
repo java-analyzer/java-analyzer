@@ -70,6 +70,12 @@
           ],
           "markdownDescription": "Version or source of `java-analyzer` to use when `javaAnalyzer.server.path` is empty: `\"latest\"` (stable, default), `\"nightly\"`, a release tag like `\"v0.1.0\"`, or `\"path\"` (use OS `PATH`)."
         },
+        "javaAnalyzer.conflictCheck.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Warn on startup if another Java language server extension is active in the workspace."
+        },
         "javaAnalyzer.trace.server": {
           "type": "string",
           "enum": [
@@ -86,7 +92,7 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "npm run compile && node --test out/test/release.test.js",
+    "test": "npm run compile && node --test out/test/release.test.js out/test/conflicts.test.js",
     "package": "vsce package"
   },
   "dependencies": {

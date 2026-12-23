@@ -9,6 +9,10 @@ import {
   ServerOptions,
 } from "vscode-languageclient/node";
 import {
+  findConflictingExtensions,
+  formatConflictMessage,
+} from "./conflicts.js";
+import {
   ArchiveExt,
   BuildInfo,
   InstalledServerMeta,
@@ -569,10 +573,50 @@ async function resolveCommandForStart(
   return { command: FALLBACK_BINARY, shouldCheckBackgroundUpdate: false };
 }
 
+async function checkConflictingJavaExtensions(): Promise<void> {
+  const config = vscode.workspace.getConfiguration("javaAnalyzer");
+  if (!config.get<boolean>("conflictCheck.enabled", true)) {
+    return;
+  }
+
+  const installedIds = vscode.extensions.all.map((ext) => ext.id);
+  const conflicts = findConflictingExtensions(installedIds);
+  if (conflicts.length === 0) {
+    return;
+  }
+
+  const manageAction = "Manage Conflicting Extensions";
+  const dismissAction = "Don't Ask Again";
+  const choice = await vscode.window.showWarningMessage(
+    formatConflictMessage(conflicts),
+    manageAction,
+    dismissAction,
+  );
+
+  if (choice === manageAction) {
+    await vscode.commands.executeCommand(
+      "workbench.extensions.action.showExtensionsWithIds",
+      conflicts.map((c) => c.id),
+    );
+  } else if (choice === dismissAction) {
+    const hasWorkspace =
+      (vscode.workspace.workspaceFolders?.length ?? 0) > 0;
+    await config.update(
+      "conflictCheck.enabled",
+      false,
+      hasWorkspace
+        ? vscode.ConfigurationTarget.Workspace
+        : vscode.ConfigurationTarget.Global,
+    );
+  }
+}
+
 export async function activate(
   context: vscode.ExtensionContext,
 ): Promise<void> {
   context.subscriptions.push(getOutputChannel());
+
+  void checkConflictingJavaExtensions();
 
   context.subscriptions.push(
     vscode.commands.registerCommand("javaAnalyzer.restartServer", async () => {
