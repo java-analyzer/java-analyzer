@@ -1,6 +1,6 @@
 # Spec 0011: Find References, Document Highlights, Workspace Symbols & Rename
 
-Status: Accepted
+Status: Done
 
 ## Motivation
 
