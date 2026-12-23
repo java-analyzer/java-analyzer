@@ -62,7 +62,7 @@ jobs:
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
-          version: 'v0.21.12'
+          version: 'v1.0.0'
           verb: call
           args: release-notes --tag=${{ steps.meta.outputs.tag }} --commit=${{ github.sha }} --repository=${{ github.repository }} export --path=target/release-notes/release-notes.md
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
@@ -92,7 +92,7 @@ jobs:
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
-          version: 'v0.21.12'
+          version: 'v1.0.0'
           verb: call
           args: dist-linux --target=${{ matrix.target }} --tag=${{ needs.prepare.outputs.tag }} --commit=${{ github.sha }} export --path=target/dist
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
@@ -211,7 +211,7 @@ jobs:
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max
         with:
-          version: 'v0.21.12'
+          version: 'v1.0.0'
           verb: call
           args: package-vscode export --path=editors/vscode/java-analyzer-${{ steps.vsix.outputs.version }}.vsix
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}

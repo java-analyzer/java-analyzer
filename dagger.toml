@@ -1,0 +1,15 @@
+[modules.java-analyzer]
+source = "."
+main = true
+
+[modules.dagger-typescript-sdk]
+source = "github.com/dagger/typescript-sdk"
+
+[sdks.typescript]
+module = "dagger-typescript-sdk"
+
+[sdks.typescript.scopes."."]
+is-module = true
+
+[sdks.typescript.scopes.".".settings]
+legacyRuntime = true

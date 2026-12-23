@@ -1,0 +1,6 @@
+name = "java-analyzer"
+engineVersion = "v1.0.0"
+source = ".dagger"
+
+[runtime]
+source = "typescript"

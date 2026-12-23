@@ -81,7 +81,7 @@ jobs:
         env:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max,scope=conformance-bins
         with:
-          version: 'v0.21.12'
+          version: 'v1.0.0'
           verb: call
           args: release-bins export --path=target/release-bins
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
@@ -135,7 +135,7 @@ jobs:
           EXPERIMENTAL_DAGGER_CACHE_CONFIG: type=gha,mode=max,scope=conformance-${{ matrix.shard }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          version: 'v0.21.12'
+          version: 'v1.0.0'
           verb: call
           args: ${{ matrix.dagger_args }}
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
@@ -174,7 +174,7 @@ jobs:
       - name: Assemble unified conformance report via Dagger
         uses: dagger/dagger-for-github@v8.4.1
         with:
-          version: 'v0.21.12'
+          version: 'v1.0.0'
           verb: call
           args: assemble-report --parser-shards-dir=target/parser-shards --workspace-corpus-dir=target/shards/shard-workspace-corpus --checks-and-diag-dir=target/shards/shard-checks-and-diag --revision=${{ github.sha }} --xtask-bin=target/release-bins/xtask export --path=target/conformance
           cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
