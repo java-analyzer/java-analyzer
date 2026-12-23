@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use roxmltree::{Document, Node, ParsingOptions};
 
-pub(super) fn parse_xml(content: &str) -> Option<Document<'_>> {
+pub(crate) fn parse_xml(content: &str) -> Option<Document<'_>> {
     match Document::parse_with_options(
         content,
         ParsingOptions {
@@ -21,11 +21,11 @@ pub(super) fn parse_xml(content: &str) -> Option<Document<'_>> {
     }
 }
 
-pub(super) fn is_tag(node: Node<'_, '_>, name: &str) -> bool {
+pub(crate) fn is_tag(node: Node<'_, '_>, name: &str) -> bool {
     node.is_element() && node.tag_name().name() == name
 }
 
-pub(super) fn has_any_ancestor(node: Node<'_, '_>, names: &[&str]) -> bool {
+pub(crate) fn has_any_ancestor(node: Node<'_, '_>, names: &[&str]) -> bool {
     let mut cur = node.parent();
     while let Some(parent) = cur {
         if parent.is_element() && names.contains(&parent.tag_name().name()) {
@@ -36,7 +36,7 @@ pub(super) fn has_any_ancestor(node: Node<'_, '_>, names: &[&str]) -> bool {
     false
 }
 
-pub(super) fn child_text(node: Node<'_, '_>) -> String {
+pub(crate) fn child_text(node: Node<'_, '_>) -> String {
     let mut out = String::new();
     for child in node.children() {
         if child.is_text()
@@ -48,13 +48,13 @@ pub(super) fn child_text(node: Node<'_, '_>) -> String {
     out.trim().to_string()
 }
 
-pub(super) fn direct_child_text(node: Node<'_, '_>, tag: &str) -> Option<String> {
+pub(crate) fn direct_child_text(node: Node<'_, '_>, tag: &str) -> Option<String> {
     node.children()
         .find(|child| is_tag(*child, tag))
         .map(child_text)
 }
 
-pub(super) fn expand_props(input: &str, props: &BTreeMap<String, String>) -> String {
+pub(crate) fn expand_props(input: &str, props: &BTreeMap<String, String>) -> String {
     let mut result = input.to_string();
     for _ in 0..4 {
         let mut changed = false;

@@ -4,11 +4,15 @@
 //! See `docs/specs/0006-jdk-and-jar-classpath-indexing.md`.
 
 mod archive;
+mod cache;
 mod jdk;
 mod jimage;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) use cache::DependencyCacheRoots;
+use cache::MavenCoord;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -63,9 +67,18 @@ impl JarCompanions {
     }
 }
 
-/// Loads all binary types and JPMS modules from the probed JDK and workspace local dependencies.
+/// Loads all binary types and JPMS modules from the probed JDK and workspace dependencies.
 #[must_use]
 pub fn load_classpath(probe: &WorkspaceProbe) -> (ClasspathIndex, JarCompanions) {
+    load_classpath_with_caches(probe, &DependencyCacheRoots::from_env())
+}
+
+/// Same as [`load_classpath`], using explicit local dependency cache roots (for isolated tests).
+#[must_use]
+pub(crate) fn load_classpath_with_caches(
+    probe: &WorkspaceProbe,
+    caches: &DependencyCacheRoots,
+) -> (ClasspathIndex, JarCompanions) {
     let mut index = ClasspathIndex::default();
     let mut companions = JarCompanions::default();
 
@@ -75,50 +88,119 @@ pub fn load_classpath(probe: &WorkspaceProbe) -> (ClasspathIndex, JarCompanions)
         jdk::load_jdk_into(&mut index, jdk_home, target_release);
     }
     let mut seen_paths: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut maven_coords: Vec<MavenCoord> = Vec::new();
 
     for module in &probe.layout.modules {
         for dep in &module.dependencies {
-            let ModuleDependency::Path { path, .. } = dep else {
-                continue;
-            };
-            let raw = Path::new(path);
-            let resolved = if raw.is_absolute() {
-                raw.to_path_buf()
-            } else {
-                probe.workspace_dir.join(raw)
-            };
-            if !seen_paths.insert(resolved.clone()) {
-                continue;
+            match dep {
+                ModuleDependency::Path { path, .. } => {
+                    let raw = Path::new(path);
+                    let resolved = if raw.is_absolute() {
+                        raw.to_path_buf()
+                    } else {
+                        probe.workspace_dir.join(raw)
+                    };
+                    index_classpath_entry(
+                        &resolved,
+                        path,
+                        target_release,
+                        &mut seen_paths,
+                        &mut index,
+                        &mut companions,
+                    );
+                }
+                ModuleDependency::Maven {
+                    group,
+                    artifact,
+                    version,
+                    classifier,
+                    ..
+                } => {
+                    maven_coords.push(MavenCoord {
+                        group: group.clone(),
+                        artifact: artifact.clone(),
+                        version: version.clone(),
+                        classifier: classifier.clone(),
+                    });
+                }
+                ModuleDependency::Module { .. } | ModuleDependency::Git { .. } => {}
             }
+        }
+    }
 
-            if resolved.is_file() {
-                let is_jar = resolved
-                    .extension()
-                    .and_then(OsStr::to_str)
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("jar"));
-                if is_jar {
-                    if let Some(found) = archive::discover_jar_companions(&resolved) {
-                        companions.insert(path.clone(), found);
-                    }
-                    if let Some(partial) = archive::load_jar(&resolved, path, target_release) {
-                        index.merge(partial);
-                    }
-                }
-            } else if resolved.is_dir() {
-                if let Some(partial) = archive::load_class_directory(&resolved, path) {
-                    index.merge(partial);
-                }
-            } else {
-                tracing::warn!(
-                    path = %resolved.display(),
-                    "configured classpath dependency path does not exist"
-                );
-            }
+    if !maven_coords.is_empty() {
+        for resolved in cache::resolve_maven_closure(caches, &maven_coords, cache::DEFAULT_MAX_DEPTH)
+        {
+            index_classpath_entry(
+                &resolved.jar_path,
+                &resolved.label,
+                target_release,
+                &mut seen_paths,
+                &mut index,
+                &mut companions,
+            );
+        }
+    }
+
+    if let Some(explicit) = &probe.explicit_config
+        && !explicit.classpath_command.is_empty()
+    {
+        for entry_path in cache::run_classpath_command(
+            &probe.workspace_dir,
+            &explicit.classpath_command,
+            cache::DEFAULT_COMMAND_TIMEOUT,
+        ) {
+            let label = entry_path.to_string_lossy().into_owned();
+            index_classpath_entry(
+                &entry_path,
+                &label,
+                target_release,
+                &mut seen_paths,
+                &mut index,
+                &mut companions,
+            );
         }
     }
 
     index.finalize();
     (index, companions)
+}
+
+fn index_classpath_entry(
+    resolved: &Path,
+    label: &str,
+    target_release: ide::Release,
+    seen_paths: &mut BTreeSet<PathBuf>,
+    index: &mut ClasspathIndex,
+    companions: &mut JarCompanions,
+) {
+    if !seen_paths.insert(resolved.to_path_buf()) {
+        return;
+    }
+
+    if resolved.is_file() {
+        let is_jar = resolved
+            .extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jar"));
+        if is_jar {
+            if let Some(found) = archive::discover_jar_companions(resolved) {
+                companions.insert(label.to_string(), found);
+            }
+            if let Some(partial) = archive::load_jar(resolved, label, target_release) {
+                index.merge(partial);
+            }
+        }
+    } else if resolved.is_dir() {
+        if let Some(partial) = archive::load_class_directory(resolved, label) {
+            index.merge(partial);
+        }
+    } else {
+        tracing::warn!(
+            path = %resolved.display(),
+            "configured classpath dependency path does not exist"
+        );
+    }
 }
 
 /// Returns the user-scoped cache root directory for extracted JDK/JAR sources and stubs.
@@ -218,7 +300,20 @@ pub fn materialize_binary_location_in_cache_root(
     let (path, source) = match extracted {
         Some(pair) => pair,
         None => {
-            let stub = synthesize_binary_stub(classpath, target)?;
+            let mut stub = synthesize_binary_stub(classpath, target)?;
+            if let BinaryOrigin::Jar { label } = &target.origin
+                && let Some(javadoc_jar) = companions
+                    .get(label)
+                    .and_then(|c| c.javadoc_jar.as_deref())
+            {
+                let html_rel = archive::html_entry_path_for_target(target);
+                if let Some((_, html)) =
+                    archive::read_first_matching_zip_text(javadoc_jar, &[html_rel])
+                    && let Some(doc) = extract_javadoc_from_html(&html, target)
+                {
+                    stub = prepend_javadoc_to_stub(&stub, &doc);
+                }
+            }
             let rel_subpath = archive::safe_relative_subpath(&rel_java)?;
             let stub_path = cache_root.join("stubs").join(&stub_key).join(rel_subpath);
             if !archive::write_cached_text_if_changed(&stub_path, &stub) {
@@ -287,4 +382,40 @@ pub fn lookup_binary_javadoc(
             None
         }
     }
+}
+
+fn prepend_javadoc_to_stub(stub: &str, doc: &str) -> String {
+    let trimmed = doc.trim();
+    if trimmed.is_empty() {
+        return stub.to_string();
+    }
+
+    let mut comment = String::from("/**\n");
+    for line in trimmed.lines() {
+        let escaped = line.replace("*/", "* /");
+        if escaped.is_empty() {
+            comment.push_str(" *\n");
+        } else {
+            comment.push_str(" * ");
+            comment.push_str(&escaped);
+            comment.push('\n');
+        }
+    }
+    comment.push_str(" */\n");
+
+    if stub.starts_with("package ")
+        && let Some(idx) = stub.find("\n\n")
+    {
+        let split_at = idx + 2;
+        let mut out = String::with_capacity(stub.len() + comment.len());
+        out.push_str(&stub[..split_at]);
+        out.push_str(&comment);
+        out.push_str(&stub[split_at..]);
+        return out;
+    }
+
+    let mut out = String::with_capacity(stub.len() + comment.len());
+    out.push_str(&comment);
+    out.push_str(stub);
+    out
 }

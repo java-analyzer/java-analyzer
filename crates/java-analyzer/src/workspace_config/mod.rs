@@ -17,7 +17,7 @@ mod scala_lex;
 mod scan;
 mod toml_config;
 mod versions;
-mod xml;
+pub(crate) mod xml;
 
 #[cfg(test)]
 mod tests;

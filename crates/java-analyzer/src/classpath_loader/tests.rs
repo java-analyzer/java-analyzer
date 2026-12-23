@@ -1253,3 +1253,464 @@ fn real_local_jdk_smoke_test_if_installed() {
         assert!(base.exports.iter().any(|p| p == "java.util"));
     }
 }
+
+#[test]
+fn load_classpath_with_caches_resolves_maven_m2_sources_and_transitive_pom_closure() {
+    let dir = TestDir::new();
+    let m2_repo = dir.path().join("m2");
+
+    let root_cls = build_simple_class_bytes(
+        61,
+        0x0001,
+        "com/example/Root",
+        "java/lang/Object",
+        &[("hello", "()V", 0x0001)],
+        &[],
+    );
+    let trans_cls = build_simple_class_bytes(
+        61,
+        0x0001,
+        "com/example/Trans",
+        "java/lang/Object",
+        &[],
+        &[],
+    );
+    let opt_cls = build_simple_class_bytes(
+        61,
+        0x0001,
+        "com/example/OptLib",
+        "java/lang/Object",
+        &[],
+        &[],
+    );
+    let test_cls = build_simple_class_bytes(
+        61,
+        0x0001,
+        "com/example/TestLib",
+        "java/lang/Object",
+        &[],
+        &[],
+    );
+    let prov_cls = build_simple_class_bytes(
+        61,
+        0x0001,
+        "com/example/ProvidedLib",
+        "java/lang/Object",
+        &[],
+        &[],
+    );
+    let excl_cls = build_simple_class_bytes(
+        61,
+        0x0001,
+        "com/example/ExcludedLib",
+        "java/lang/Object",
+        &[],
+        &[],
+    );
+
+    let root_dir = m2_repo.join("com/example/root/1.0.0");
+    write_zip_file(
+        &root_dir.join("root-1.0.0.jar"),
+        &[("com/example/Root.class", &root_cls)],
+    );
+    write_zip_file(
+        &root_dir.join("root-1.0.0-sources.jar"),
+        &[(
+            "com/example/Root.java",
+            b"package com.example;\npublic class Root { public void hello() {} }\n",
+        )],
+    );
+    // Ensure parent dir exists before writing parent pom
+    fs::create_dir_all(m2_repo.join("com/example/parent-pom/1.0.0")).unwrap();
+    fs::write(
+        m2_repo.join("com/example/parent-pom/1.0.0/parent-pom-1.0.0.pom"),
+        r#"<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>parent-pom</artifactId>
+  <version>1.0.0</version>
+  <properties>
+    <trans.version>1.0.0</trans.version>
+  </properties>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.example</groupId>
+        <artifactId>trans</artifactId>
+        <version>${trans.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>"#,
+    )
+    .unwrap();
+
+    fs::write(
+        root_dir.join("root-1.0.0.pom"),
+        r#"<project>
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.example</groupId>
+    <artifactId>parent-pom</artifactId>
+    <version>1.0.0</version>
+  </parent>
+  <artifactId>root</artifactId>
+  <dependencies>
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>trans</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>com.example</groupId>
+          <artifactId>excluded-lib</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>opt-lib</artifactId>
+      <version>${project.version}</version>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>test-lib</artifactId>
+      <version>1.0.0</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>provided-lib</artifactId>
+      <version>1.0.0</version>
+      <scope>provided</scope>
+    </dependency>
+  </dependencies>
+</project>"#,
+    )
+    .unwrap();
+
+    let trans_dir = m2_repo.join("com/example/trans/1.0.0");
+    write_zip_file(
+        &trans_dir.join("trans-1.0.0.jar"),
+        &[("com/example/Trans.class", &trans_cls)],
+    );
+    fs::write(
+        trans_dir.join("trans-1.0.0.pom"),
+        r#"<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>trans</artifactId>
+  <version>1.0.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>excluded-lib</artifactId>
+      <version>1.0.0</version>
+    </dependency>
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>root</artifactId>
+      <version>1.0.0</version>
+    </dependency>
+  </dependencies>
+</project>"#,
+    )
+    .unwrap();
+
+    write_zip_file(
+        &m2_repo.join("com/example/opt-lib/1.0.0/opt-lib-1.0.0.jar"),
+        &[("com/example/OptLib.class", &opt_cls)],
+    );
+    write_zip_file(
+        &m2_repo.join("com/example/test-lib/1.0.0/test-lib-1.0.0.jar"),
+        &[("com/example/TestLib.class", &test_cls)],
+    );
+    write_zip_file(
+        &m2_repo.join("com/example/provided-lib/1.0.0/provided-lib-1.0.0.jar"),
+        &[("com/example/ProvidedLib.class", &prov_cls)],
+    );
+    write_zip_file(
+        &m2_repo.join("com/example/excluded-lib/1.0.0/excluded-lib-1.0.0.jar"),
+        &[("com/example/ExcludedLib.class", &excl_cls)],
+    );
+
+    let caches = DependencyCacheRoots {
+        m2_repo: Some(m2_repo),
+        ..Default::default()
+    };
+    let probe = probe_with_deps(
+        &dir,
+        None,
+        Release::JAVA_17,
+        vec![ModuleDependency::Maven {
+            group: "com.example".to_string(),
+            artifact: "root".to_string(),
+            version: "1.0.0".to_string(),
+            classifier: None,
+            scope: RootScope::Main,
+        }],
+    );
+    let (index, companions) = load_classpath_with_caches(&probe, &caches);
+
+    assert!(index.type_by_fqn("com.example.Root").is_some());
+    assert!(index.type_by_fqn("com.example.Trans").is_some());
+    assert!(index.type_by_fqn("com.example.OptLib").is_none());
+    assert!(index.type_by_fqn("com.example.TestLib").is_none());
+    assert!(index.type_by_fqn("com.example.ProvidedLib").is_none());
+    assert!(index.type_by_fqn("com.example.ExcludedLib").is_none());
+    assert!(
+        companions
+            .get("com.example:root:1.0.0")
+            .and_then(|c| c.sources_jar.as_ref())
+            .is_some()
+    );
+}
+
+#[test]
+fn discover_jar_companions_and_gradle_cache_sibling_hash_lookup() {
+    let dir = TestDir::new();
+    let gradle_cache = dir.path().join("gradle/caches/modules-2/files-2.1");
+    let ver_dir = gradle_cache.join("com.example/gradle-lib/2.1.0");
+
+    let cls = build_simple_class_bytes(
+        61,
+        0x0001,
+        "com/example/GradleType",
+        "java/lang/Object",
+        &[],
+        &[],
+    );
+    let jar_path = ver_dir.join("aaa111/gradle-lib-2.1.0.jar");
+    let sources_path = ver_dir.join("bbb222/gradle-lib-2.1.0-sources.jar");
+    let javadoc_path = ver_dir.join("ccc333/gradle-lib-2.1.0-javadoc.jar");
+
+    write_zip_file(&jar_path, &[("com/example/GradleType.class", &cls)]);
+    write_zip_file(
+        &sources_path,
+        &[(
+            "com/example/GradleType.java",
+            b"package com.example;\npublic class GradleType {}\n",
+        )],
+    );
+    write_zip_file(
+        &javadoc_path,
+        &[("com/example/GradleType.html", b"<html><body></body></html>")],
+    );
+
+    let caches = DependencyCacheRoots {
+        gradle_cache: Some(gradle_cache),
+        ..Default::default()
+    };
+    let probe = probe_with_deps(
+        &dir,
+        None,
+        Release::JAVA_17,
+        vec![ModuleDependency::Maven {
+            group: "com.example".to_string(),
+            artifact: "gradle-lib".to_string(),
+            version: "2.1.0".to_string(),
+            classifier: None,
+            scope: RootScope::Main,
+        }],
+    );
+
+    let (index, companions) = load_classpath_with_caches(&probe, &caches);
+    assert!(index.type_by_fqn("com.example.GradleType").is_some());
+    let comp = companions
+        .get("com.example:gradle-lib:2.1.0")
+        .expect("gradle companion");
+    assert_eq!(comp.sources_jar.as_deref(), Some(sources_path.as_path()));
+    assert_eq!(comp.javadoc_jar.as_deref(), Some(javadoc_path.as_path()));
+}
+
+#[test]
+fn resolve_maven_artifact_supports_coursier_ivy_and_versionless_highest_semver() {
+    let dir = TestDir::new();
+    let m2_repo = dir.path().join("m2");
+    let coursier_cache = dir.path().join("coursier");
+    let ivy_cache = dir.path().join("ivy");
+
+    let dummy = build_simple_class_bytes(61, 0x0001, "org/demo/A", "java/lang/Object", &[], &[]);
+
+    // Maven versionless: 1.10.0 > 1.10.0-alpha > 1.9.0
+    write_zip_file(
+        &m2_repo.join("org/demo/mv-lib/1.9.0/mv-lib-1.9.0.jar"),
+        &[("org/demo/A.class", &dummy)],
+    );
+    write_zip_file(
+        &m2_repo.join("org/demo/mv-lib/1.10.0-alpha/mv-lib-1.10.0-alpha.jar"),
+        &[("org/demo/A.class", &dummy)],
+    );
+    write_zip_file(
+        &m2_repo.join("org/demo/mv-lib/1.10.0/mv-lib-1.10.0.jar"),
+        &[("org/demo/A.class", &dummy)],
+    );
+
+    // Coursier
+    let cs_jar = coursier_cache.join("https/repo1.maven.org/maven2/org/demo/cs-lib/1.2.3/cs-lib-1.2.3.jar");
+    write_zip_file(&cs_jar, &[("org/demo/A.class", &dummy)]);
+
+    // Ivy + sibling sources/javadocs
+    let ivy_1_9 = ivy_cache.join("org.ivy/ivy-lib/jars/ivy-lib-1.9.0.jar");
+    let ivy_1_10 = ivy_cache.join("org.ivy/ivy-lib/jars/ivy-lib-1.10.0.jar");
+    let ivy_src = ivy_cache.join("org.ivy/ivy-lib/sources/ivy-lib-1.10.0-sources.jar");
+    let ivy_doc = ivy_cache.join("org.ivy/ivy-lib/javadocs/ivy-lib-1.10.0-javadoc.jar");
+    write_zip_file(&ivy_1_9, &[("org/demo/A.class", &dummy)]);
+    write_zip_file(&ivy_1_10, &[("org/demo/A.class", &dummy)]);
+    write_zip_file(&ivy_src, &[("org/demo/A.java", b"package org.demo; class A {}")]);
+    write_zip_file(&ivy_doc, &[("org/demo/A.html", b"<html></html>")]);
+
+    let caches = DependencyCacheRoots {
+        m2_repo: Some(m2_repo),
+        coursier_cache: Some(coursier_cache),
+        ivy_cache: Some(ivy_cache),
+        ..Default::default()
+    };
+
+    let mv = cache::resolve_maven_artifact(&caches, "org.demo", "mv-lib", "*", None)
+        .expect("maven versionless");
+    assert_eq!(mv.label, "org.demo:mv-lib:1.10.0");
+
+    let cs = cache::resolve_maven_artifact(&caches, "org.demo", "cs-lib", "1.2.3", None)
+        .expect("coursier");
+    assert_eq!(cs.jar_path, cs_jar);
+
+    let ivy = cache::resolve_maven_artifact(&caches, "org.ivy", "ivy-lib", "*", None)
+        .expect("ivy versionless");
+    assert_eq!(ivy.jar_path, ivy_1_10);
+
+    let ivy_comp = archive::discover_jar_companions(&ivy.jar_path).expect("ivy companions");
+    assert_eq!(ivy_comp.sources_jar.as_deref(), Some(ivy_src.as_path()));
+    assert_eq!(ivy_comp.javadoc_jar.as_deref(), Some(ivy_doc.as_path()));
+}
+
+#[cfg(unix)]
+#[test]
+fn load_classpath_with_caches_executes_classpath_command_and_handles_timeout_and_failure() {
+    use std::time::Duration;
+
+    let dir = TestDir::new();
+    let extra_jar = dir.path().join("custom/extra.jar");
+    let cls = build_simple_class_bytes(
+        61,
+        0x0001,
+        "com/example/FromCmd",
+        "java/lang/Object",
+        &[],
+        &[],
+    );
+    write_zip_file(&extra_jar, &[("com/example/FromCmd.class", &cls)]);
+    write_zip_file(
+        &dir.path().join("custom/extra-sources.jar"),
+        &[(
+            "com/example/FromCmd.java",
+            b"package com.example;\npublic class FromCmd {}\n",
+        )],
+    );
+
+    let mut probe = probe_with_deps(&dir, None, Release::JAVA_17, vec![]);
+    let cfg = crate::workspace_config::ExplicitConfig {
+        classpath_command: vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            "printf '%s:%s\n' custom/extra.jar custom/extra.jar".to_string(),
+        ],
+        ..Default::default()
+    };
+    probe.explicit_config = Some(cfg);
+
+    let (index, companions) = load_classpath_with_caches(&probe, &DependencyCacheRoots::default());
+    assert!(index.type_by_fqn("com.example.FromCmd").is_some());
+    assert!(
+        companions
+            .get(&extra_jar.to_string_lossy())
+            .and_then(|c| c.sources_jar.as_ref())
+            .is_some()
+    );
+
+    // Non-zero exit returns empty
+    let failed = cache::run_classpath_command(
+        dir.path(),
+        &["sh".to_string(), "-c".to_string(), "exit 1".to_string()],
+        Duration::from_secs(5),
+    );
+    assert!(failed.is_empty());
+
+    // Timeout kills process and returns empty
+    let timed_out = cache::run_classpath_command(
+        dir.path(),
+        &["sh".to_string(), "-c".to_string(), "sleep 2".to_string()],
+        Duration::from_millis(80),
+    );
+    assert!(timed_out.is_empty());
+}
+
+#[test]
+fn materialize_binary_location_enriches_stub_with_javadoc_jar_when_sources_missing() {
+    let dir = TestDir::new();
+    let m2_repo = dir.path().join("m2");
+    let ver_dir = m2_repo.join("com/example/doc-only/1.0.0");
+
+    let cls = build_simple_class_bytes(
+        61,
+        0x0001,
+        "com/example/DocOnly",
+        "java/lang/Object",
+        &[("greet", "()V", 0x0001)],
+        &[],
+    );
+    write_zip_file(
+        &ver_dir.join("doc-only-1.0.0.jar"),
+        &[("com/example/DocOnly.class", &cls)],
+    );
+    let html = r#"<!DOCTYPE HTML>
+<html><body>
+<div class="block">Greets the caller warmly.</div>
+<section class="detail" id="greet()">
+<h3>greet</h3>
+<div class="block">Performs the greeting action.</div>
+</section>
+</body></html>"#;
+    write_zip_file(
+        &ver_dir.join("doc-only-1.0.0-javadoc.jar"),
+        &[("com/example/DocOnly.html", html.as_bytes())],
+    );
+
+    let caches = DependencyCacheRoots {
+        m2_repo: Some(m2_repo),
+        ..Default::default()
+    };
+    let probe = probe_with_deps(
+        &dir,
+        None,
+        Release::JAVA_17,
+        vec![ModuleDependency::Maven {
+            group: "com.example".to_string(),
+            artifact: "doc-only".to_string(),
+            version: "1.0.0".to_string(),
+            classifier: None,
+            scope: RootScope::Main,
+        }],
+    );
+    let (index, companions) = load_classpath_with_caches(&probe, &caches);
+    let cache_dir = dir.path().join("cache-out");
+
+    let target = BinaryTarget {
+        origin: BinaryOrigin::Jar {
+            label: "com.example:doc-only:1.0.0".to_string(),
+        },
+        internal_name: "com/example/DocOnly".to_string(),
+        qualified_name: "com.example.DocOnly".to_string(),
+        member_name: Some(SmolStr::new("greet")),
+    };
+
+    let (stub_path, stub_source, range) =
+        materialize_binary_location_in_cache_root(&cache_dir, &index, None, &companions, &target)
+            .expect("materialized stub");
+
+    assert!(stub_path.is_file());
+    assert!(stub_source.contains("/**"));
+    assert!(stub_source.contains("Performs the greeting action."));
+    assert!(stub_source.contains("public class DocOnly"));
+    assert!(range.is_some());
+}

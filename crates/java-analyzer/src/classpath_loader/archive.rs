@@ -199,19 +199,68 @@ fn collect_class_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+const SOURCE_SUFFIXES: &[&str] = &["-sources.jar", "-src.jar", "-source.jar"];
+const JAVADOC_SUFFIXES: &[&str] = &["-javadoc.jar", "-docs.jar"];
+
+fn find_companion_in_dir(dir: &Path, stem: &str, suffixes: &[&str]) -> Option<PathBuf> {
+    suffixes
+        .iter()
+        .map(|suffix| dir.join(format!("{stem}{suffix}")))
+        .find(|p| p.is_file())
+}
+
+fn sorted_child_dirs(dir: &Path) -> BTreeSet<PathBuf> {
+    let mut dirs = BTreeSet::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return dirs;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            dirs.insert(path);
+        }
+    }
+    dirs
+}
+
 pub(super) fn discover_jar_companions(jar_path: &Path) -> Option<JarCompanionPaths> {
     let parent = jar_path.parent()?;
     let stem = jar_path.file_stem()?.to_str()?;
 
-    let sources_jar = ["-sources.jar", "-src.jar", "-source.jar"]
-        .into_iter()
-        .map(|suffix| parent.join(format!("{stem}{suffix}")))
-        .find(|p| p.is_file());
+    let mut sources_jar = find_companion_in_dir(parent, stem, SOURCE_SUFFIXES);
+    let mut javadoc_jar = find_companion_in_dir(parent, stem, JAVADOC_SUFFIXES);
 
-    let javadoc_jar = ["-javadoc.jar", "-docs.jar"]
-        .into_iter()
-        .map(|suffix| parent.join(format!("{stem}{suffix}")))
-        .find(|p| p.is_file());
+    // Ivy sibling-dir lookup: `<group>/<artifact>/jars/<stem>.jar` -> `../sources/`, `../javadocs/`.
+    if parent.file_name() == Some(OsStr::new("jars"))
+        && let Some(ivy_root) = parent.parent()
+    {
+        if sources_jar.is_none() {
+            sources_jar = find_companion_in_dir(&ivy_root.join("sources"), stem, SOURCE_SUFFIXES);
+        }
+        if javadoc_jar.is_none() {
+            javadoc_jar = find_companion_in_dir(&ivy_root.join("javadocs"), stem, JAVADOC_SUFFIXES);
+        }
+    }
+
+    // Gradle sibling-hash lookup: `<group>/<artifact>/<version>/<hash>/<stem>.jar` -> `../*/`.
+    if (sources_jar.is_none() || javadoc_jar.is_none())
+        && let Some(grandparent) = parent.parent()
+    {
+        for sibling_dir in sorted_child_dirs(grandparent) {
+            if sibling_dir == parent {
+                continue;
+            }
+            if sources_jar.is_none() {
+                sources_jar = find_companion_in_dir(&sibling_dir, stem, SOURCE_SUFFIXES);
+            }
+            if javadoc_jar.is_none() {
+                javadoc_jar = find_companion_in_dir(&sibling_dir, stem, JAVADOC_SUFFIXES);
+            }
+            if sources_jar.is_some() && javadoc_jar.is_some() {
+                break;
+            }
+        }
+    }
 
     if sources_jar.is_some() || javadoc_jar.is_some() {
         Some(JarCompanionPaths {
