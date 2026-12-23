@@ -25,7 +25,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
     classpath_loader::{JarCompanions, load_classpath},
     convert::{path_to_uri, text_range_to_range_with_index, uri_to_path},
-    workspace_config::{Conflict, WorkspaceProbe, parse_shebang_level, probe_workspace},
+    workspace_config::{
+        Conflict, WorkspaceProbe, build_tool_name, parse_shebang_level, probe_workspace,
+    },
 };
 
 use super::convert::to_lsp_diagnostic;
@@ -171,11 +173,38 @@ impl GlobalState {
         }
         probe.file_contents.clear();
         let (classpath, companions) = load_classpath(&probe);
+        let classpath_types = classpath.type_count();
+        let classpath_modules = classpath.module_count();
         let classpath = Arc::new(classpath);
         self.classpath_index = Arc::clone(&classpath);
         self.jar_companions = Arc::new(companions);
         self.resolved_jdk = probe.resolved_jdk.as_ref().map(|p| Arc::new(p.clone()));
         self.host.set_classpath_index(classpath);
+
+        let jdk_display = probe
+            .resolved_jdk
+            .as_ref()
+            .map_or_else(|| "none".to_string(), |p| p.display().to_string());
+        tracing::info!(
+            workspace = %probe.workspace_dir.display(),
+            build_tool = build_tool_name(probe.resolved_build),
+            release = ?probe.resolved_level.release,
+            preview = probe.resolved_level.preview,
+            jdk = %jdk_display,
+            modules = probe.layout.modules.len(),
+            package_mismatches = probe.layout.package_mismatches.len(),
+            files = probe.file_paths.len(),
+            classpath_types,
+            classpath_modules,
+            "loaded workspace and classpath"
+        );
+        for conflict in &probe.conflicts {
+            tracing::warn!(
+                conflict = %conflict.diagnostic_message(),
+                "workspace configuration conflict"
+            );
+        }
+
         self.workspace_probe = Some(Arc::new(probe));
         self.sync_workspace_files();
     }

@@ -9,6 +9,7 @@ use std::{
     any::Any,
     panic::{AssertUnwindSafe, catch_unwind},
     thread::{self, JoinHandle},
+    time::Instant,
 };
 
 use ide::Cancelled;
@@ -83,12 +84,16 @@ fn join_all_workers(workers: &mut Vec<JoinHandle<()>>) {
 }
 
 fn finish_pending_probe(
-    pending_probe: &mut Option<JoinHandle<WorkspaceProbe>>,
+    pending_probe: &mut Option<(JoinHandle<WorkspaceProbe>, Instant)>,
     state: &mut GlobalState,
 ) {
-    if let Some(handle) = pending_probe.take() {
+    if let Some((handle, started)) = pending_probe.take() {
         match handle.join() {
-            Ok(probe) => state.apply_workspace_probe(probe),
+            Ok(probe) => {
+                let elapsed_ms = started.elapsed().as_millis();
+                state.apply_workspace_probe(probe);
+                tracing::info!(elapsed_ms, "workspace probe applied");
+            }
             Err(payload) => {
                 let msg = panic_message(&*payload);
                 tracing::error!(panic = %msg, "panic while probing workspace");
@@ -109,12 +114,34 @@ fn notification_needs_workspace(method: &str) -> bool {
 
 /// Starts the LSP server over stdio, initializing stderr tracing.
 pub fn run_stdio() -> anyhow::Result<()> {
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(env_filter)
         .with_ansi(false)
         .try_init();
-    tracing::info!("Starting java-analyzer LSP server...");
+    let change_id = env!("JAVA_ANALYZER_CHANGE_ID");
+    if change_id.is_empty() {
+        tracing::info!(
+            version = env!("CARGO_PKG_VERSION"),
+            commit = env!("JAVA_ANALYZER_COMMIT"),
+            target = env!("JAVA_ANALYZER_TARGET"),
+            profile = env!("JAVA_ANALYZER_PROFILE"),
+            pid = std::process::id(),
+            "starting java-analyzer LSP server"
+        );
+    } else {
+        tracing::info!(
+            version = env!("CARGO_PKG_VERSION"),
+            commit = env!("JAVA_ANALYZER_COMMIT"),
+            change_id,
+            target = env!("JAVA_ANALYZER_TARGET"),
+            profile = env!("JAVA_ANALYZER_PROFILE"),
+            pid = std::process::id(),
+            "starting java-analyzer LSP server"
+        );
+    }
     let (connection, io_threads) = Connection::stdio();
     run(connection)?;
     io_threads.join()?;
@@ -127,9 +154,18 @@ pub fn run(connection: Connection) -> anyhow::Result<()> {
     let init_params_val = connection.initialize(capabilities_json()?)?;
 
     let mut state = GlobalState::new();
-    let mut pending_probe: Option<JoinHandle<WorkspaceProbe>> = None;
+    let mut pending_probe: Option<(JoinHandle<WorkspaceProbe>, Instant)> = None;
     match serde_json::from_value::<InitializeParams>(init_params_val) {
         Ok(init_params) => {
+            let client_name = init_params
+                .client_info
+                .as_ref()
+                .map_or("unknown", |c| c.name.as_str());
+            let client_version = init_params
+                .client_info
+                .as_ref()
+                .and_then(|c| c.version.as_deref())
+                .unwrap_or("unknown");
             state.set_completion_caps(CompletionClientCaps::from_initialize_params(&init_params));
             state.set_supports_rename_resource_op(supports_rename_resource_op(&init_params));
             #[allow(deprecated)]
@@ -142,7 +178,20 @@ pub fn run(connection: Connection) -> anyhow::Result<()> {
             if let Some(uri) = workspace_url
                 && let Some(dir) = uri_to_path(uri)
             {
-                pending_probe = Some(thread::spawn(move || probe_workspace(&dir)));
+                tracing::info!(
+                    client = %client_name,
+                    client_version = %client_version,
+                    workspace = %dir.display(),
+                    "initialized LSP session; probing workspace"
+                );
+                let started = Instant::now();
+                pending_probe = Some((thread::spawn(move || probe_workspace(&dir)), started));
+            } else {
+                tracing::info!(
+                    client = %client_name,
+                    client_version = %client_version,
+                    "initialized LSP session (no workspace folder)"
+                );
             }
         }
         Err(err) => {
@@ -154,7 +203,10 @@ pub fn run(connection: Connection) -> anyhow::Result<()> {
 
     for msg in &connection.receiver {
         prune_finished_workers(&mut workers);
-        if pending_probe.as_ref().is_some_and(JoinHandle::is_finished) {
+        if pending_probe
+            .as_ref()
+            .is_some_and(|(handle, _)| handle.is_finished())
+        {
             finish_pending_probe(&mut pending_probe, &mut state);
         }
 
@@ -162,7 +214,7 @@ pub fn run(connection: Connection) -> anyhow::Result<()> {
             Message::Request(req) => {
                 if connection.handle_shutdown(&req)? {
                     join_all_workers(&mut workers);
-                    if let Some(handle) = pending_probe.take() {
+                    if let Some((handle, _)) = pending_probe.take() {
                         let _ = handle.join();
                     }
                     return Ok(());
@@ -195,7 +247,7 @@ pub fn run(connection: Connection) -> anyhow::Result<()> {
     }
 
     join_all_workers(&mut workers);
-    if let Some(handle) = pending_probe.take() {
+    if let Some((handle, _)) = pending_probe.take() {
         let _ = handle.join();
     }
     Ok(())
