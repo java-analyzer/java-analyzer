@@ -35,8 +35,8 @@ This spec defines a reproducible, end-to-end **CI, release engineering, binary p
    - **`cargo-binstall` (`v0.1.0`):** Add `[package.metadata.binstall]` to `crates/java-analyzer/Cargo.toml` pointing at `https://github.com/java-analyzer/java-analyzer/releases/download/...`.
    - **Public registries (`v0.2.0`):** Submit to Open VSX, VS Code Marketplace, Zed extension registry (`zed-industries/extensions`), Homebrew tap (`java-analyzer/homebrew-tap`), and crates.io once Completion, References, and the Spec 0019 docs site are live.
 5. **Auto-Downloading & Auto-Upgrading Universal Editor Extensions (`editors/zed` & `editors/vscode`):**
-   - **Zed (`editors/zed`):** Automatically download and cache the matching platform binary from `java-analyzer/java-analyzer` GitHub Releases (`zed::latest_github_release` + `zed::download_file`) when not overridden by `lsp.java-analyzer.binary.path` or `PATH`, automatically picking up new releases.
-   - **VS Code / Cursor / VSCodium (`editors/vscode`):** Ship a **single lightweight universal `.vsix`** attached to every GitHub Release that automatically downloads the matching platform binary from `java-analyzer/java-analyzer` GitHub Releases into `context.globalStorageUri`, verifies its SHA-256 digest against `SHA256SUMS`, checks for newer releases on startup (`javaAnalyzer.updates.channel`: `"stable"` | `"nightly"` | `"off"`), and seamlessly upgrades & restarts the server when a new release is published.
+   - **Zed (`editors/zed`):** Automatically download and cache the matching platform binary from `java-analyzer/java-analyzer` GitHub Releases according to `lsp.java-analyzer.settings.version` (`"latest"` default, `"nightly"`, pinned `"vX.Y.Z"` / `"X.Y.Z"`, or `"path"` for OS `PATH`), overridden by explicit `lsp.java-analyzer.binary.path`.
+   - **VS Code / Cursor / VSCodium (`editors/vscode`):** Ship a **single lightweight universal `.vsix`** attached to every GitHub Release that automatically downloads the matching platform binary from `java-analyzer/java-analyzer` GitHub Releases into `context.globalStorageUri`, verifies its SHA-256 digest against `SHA256SUMS`, tracks `javaAnalyzer.server.version` (`"latest"` default, `"nightly"`, pinned `"vX.Y.Z"` / `"X.Y.Z"`, or `"path"`, overridden by `javaAnalyzer.server.path`), and seamlessly upgrades & restarts the server when a new release is published.
    - **Neovim & Helix (`editors/nvim`, `editors/helix`):** Consume `java-analyzer` from `PATH` (`mise`, `cargo-binstall`, Homebrew, or release tarball), with `mason.nvim` registry submission planned for `v0.2.0`.
 6. **Scheduled Nightly Real-World Corpus Verification (`.github/workflows/nightly.yml`):**
    - Runs `mise run conformance-report --strict` (OpenJDK parser conformance, `diag-conformance`, and 12-repo `workspace-corpus`) nightly, uploads `CONFORMANCE.md` + JSON artifacts, and promotes the rolling `nightly` prerelease tag only when verification passes.
@@ -49,7 +49,7 @@ This spec defines a reproducible, end-to-end **CI, release engineering, binary p
 
 1. **GitHub Organization:** Repository canonical home is **`https://github.com/java-analyzer/java-analyzer`** (migrating from `luolong/java-analyzer` prior to `v0.1.0`).
 2. **Linux Binary ABI:** Static **`musl`** (`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`) so pure-Rust release binaries run on any Linux distro or container without `glibc` version coupling.
-3. **VS Code Extension Delivery:** **Single universal `.vsix` with automatic GitHub Release download & auto-upgrade** (verifying `SHA256SUMS`, caching in `context.globalStorageUri`, supporting `stable`/`nightly`/`off` update channels and a `Java Analyzer: Check for Updates` command).
+3. **VS Code Extension Delivery:** **Single universal `.vsix` with automatic GitHub Release download & auto-upgrade** (verifying `SHA256SUMS`, caching in `context.globalStorageUri`, supporting `javaAnalyzer.server.version` (`"latest"`, `"nightly"`, pinned `"vX.Y.Z"`, `"path"`) and a `Java Analyzer: Check for Server Updates` command).
 4. **Registry Publishing Cadence:** **Soft launch at `v0.1.0`** (GitHub Releases + `mise` `github:` backend + `cargo-binstall` + attached universal `.vsix` + Zed GitHub Release auto-download), followed by **public registry submissions at `v0.2.0`** (Open VSX, VS Code Marketplace, Zed extension registry, Homebrew tap, crates.io).
 
 ---
@@ -142,21 +142,36 @@ Companion checksum manifest on every release: `SHA256SUMS`.
 
 ### 4. Auto-Upgrading Universal Editor Extensions
 
+#### Shared Version & Source Selection Model
+Both managed extensions (`editors/zed` and `editors/vscode`) use the same resolution precedence and version selector:
+1. **Explicit binary path** (`lsp.java-analyzer.binary.path` in Zed / `javaAnalyzer.server.path` in VS Code) always wins.
+2. **Version selector** (`lsp.java-analyzer.settings.version` in Zed / `javaAnalyzer.server.version` in VS Code, replacing `javaAnalyzer.updates.channel` pre-1.0):
+   - `"latest"` *(default)*: latest stable GitHub Release (`pre_release: false` / `/releases/latest`).
+   - `"nightly"`: rolling `nightly` prerelease (`tags/nightly`), comparing `build-info.json` commit SHA in both Zed and VS Code so rolling nightlies refresh when a new build is published.
+   - `"vX.Y.Z"` *(also accepting `"X.Y.Z"`, normalized to `"vX.Y.Z"`)*: pinned GitHub Release tag (`tags/vX.Y.Z`).
+   - `"path"`: resolve `java-analyzer` on OS `PATH` only (never contacts GitHub; returns a clear error if missing).
+3. **Offline resilience:** When GitHub is unreachable in a managed mode (`"latest"`, `"nightly"`, `"vX.Y.Z"`), reuse the matching cached local binary (or fall back to `PATH` if none is cached).
+
 #### Zed (`editors/zed/src/lib.rs`)
 1. Explicit user setting `lsp.java-analyzer.binary.path` wins if set.
-2. `worktree.which("java-analyzer")` on `PATH` is used if present.
-3. Otherwise queries `zed::latest_github_release("java-analyzer/java-analyzer", ReleaseOptions { require_assets: true, pre_release: false })`, maps `(Os, Architecture)` to the matching asset, downloads & extracts into `java-analyzer-<version>/`, marks executable, and removes older cached directories.
+2. Reads `lsp.java-analyzer.settings.version` (defaulting to `"latest"`):
+   - `"path"` → resolves `worktree.which("java-analyzer")` only.
+   - `"latest"` → queries `zed::latest_github_release("java-analyzer/java-analyzer", GithubReleaseOptions { require_assets: true, pre_release: false })`.
+   - `"nightly"` → queries `zed::github_release_by_tag_name("java-analyzer/java-analyzer", "nightly")` and compares `build-info.json` commit SHA against the cached directory's recorded metadata to refresh rolling nightlies.
+   - `"vX.Y.Z"` / `"X.Y.Z"` → queries `zed::github_release_by_tag_name("java-analyzer/java-analyzer", "vX.Y.Z")`.
+3. Maps `(Os, Architecture)` to the matching asset, downloads & extracts into `java-analyzer-<version>/`, records `build-info.json` metadata when present, marks executable, removes older cached directories, and falls back to the cached local binary (or `PATH`) if GitHub is unreachable.
 
 #### VS Code (`editors/vscode/src/extension.ts`)
 Shipped as a single universal `java-analyzer-<VER>.vsix`:
 1. **Binary resolution order:**
-   - Explicit non-empty `javaAnalyzer.server.path` setting (when customized by the user) → run directly.
+   - Explicit non-empty `javaAnalyzer.server.path` setting → run directly.
+   - `javaAnalyzer.server.version === "path"` → resolve `java-analyzer` on `PATH` only.
    - Managed binary cached under `context.globalStorageUri/server/<tag>/java-analyzer[.exe]`.
-   - Fallback to `java-analyzer` on `PATH` if offline on first launch.
+   - Fallback to `java-analyzer` on `PATH` if offline on first launch with no cached server.
 2. **Automatic download & background auto-upgrade:**
-   - Setting `javaAnalyzer.updates.channel`: `"stable"` (default, queries `/releases/latest`), `"nightly"` (queries `/releases/tags/nightly` and compares `BUILD_INFO.json` / asset digest), or `"off"` (disables network update checks).
+   - Setting `javaAnalyzer.server.version`: `"latest"` (default, queries `/releases/latest`), `"nightly"` (queries `/releases/tags/nightly` and compares `build-info.json` commit SHA), `"vX.Y.Z"` / `"X.Y.Z"` (queries `/releases/tags/vX.Y.Z`), or `"path"` (disables GitHub downloads).
    - On first activation with no cached server, downloads the platform archive + `SHA256SUMS` with a VS Code progress notification, verifies the SHA-256 digest before unpacking, sets `0o755` on Unix, and starts the server.
-   - On subsequent startups (throttled, e.g. at most once per 6 hours unless manually triggered via **`Java Analyzer: Check for Server Updates`**), checks GitHub Releases asynchronously in the background without delaying LSP startup; when a newer version is available, downloads & verifies it in the background, swaps the active binary (or prompts/notifies cleanly), and prunes previous cached versions.
+   - On subsequent startups (throttled, e.g. at most once per 6 hours unless manually triggered via **`Java Analyzer: Check for Server Updates`**), checks GitHub Releases asynchronously in the background when on `"latest"` or `"nightly"` without delaying LSP startup; when a newer version is available, downloads & verifies it in the background, swaps the active binary (or prompts/notifies cleanly), and prunes previous cached versions.
 
 ---
 
