@@ -1,60 +1,79 @@
 /**
- * Content-addressed archive fetching, tarball inspection, and GitHub ref resolution.
+ * Content-addressed GitHub tree fetching via Git smart HTTP and ref resolution.
  */
-import { dag, File, Secret } from "@dagger.io/dagger"
+import { Container, dag, Directory } from "@dagger.io/dagger"
 import { IMAGES, WorkspaceRepo } from "./config.js"
-
-const GITHUB_ARCHIVE_RE =
-  /^https:\/\/github\.com\/([^/]+\/[^/]+)\/archive\/(.+)\.tar\.gz$/
 
 function currentUtcDay(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
-/**
- * Fetches a `.tar.gz` archive with `curl` retry/backoff on 429/5xx, using the
- * authenticated GitHub API tarball endpoint when `githubToken` is provided.
- */
-export function fetchArchive(url: string, githubToken?: Secret): File {
-  const base = dag
+function isImmutableGitRef(gitRef: string): boolean {
+  return /^[0-9a-f]{40}$/.test(gitRef) || gitRef.startsWith("refs/tags/")
+}
+
+function gitArchiveContainer(): Container {
+  return dag
     .container()
     .from(IMAGES.alpine)
-    .withExec(["apk", "add", "--no-cache", "curl"])
-
-  const match = GITHUB_ARCHIVE_RE.exec(url)
-  if (githubToken && match) {
-    const apiUrl = `https://api.github.com/repos/${match[1]}/tarball/${match[2]}`
-    return base
-      .withSecretVariable("GITHUB_TOKEN", githubToken)
-      .withExec([
-        "sh",
-        "-ec",
-        'mkdir -p /out && curl -fsSL --retry 8 --retry-delay 10 --retry-max-time 300 -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" -o /out/archive.tar.gz "$1"',
-        "--",
-        apiUrl,
-      ])
-      .file("/out/archive.tar.gz")
-  }
-
-  return base
-    .withExec([
-      "sh",
-      "-ec",
-      'mkdir -p /out && curl -fsSL --retry 8 --retry-delay 10 --retry-max-time 300 -o /out/archive.tar.gz "$1"',
-      "--",
-      url,
-    ])
-    .file("/out/archive.tar.gz")
+    .withExec(["apk", "add", "--no-cache", "git", "tar"])
 }
 
 /**
- * Shell lines that resolve the top-level directory inside a `.tar.gz` archive into `$top`.
+ * Fetches a GitHub repository tree (optionally restricted to `subdirs`) via shallow
+ * secret-free Git smart HTTP + `git archive` piped into GNU `tar`, avoiding
+ * `codeload.github.com` 429 throttling and preserving BuildKit cache keys across runs.
  */
-export function detectArchiveTopLines(archivePath: string, label: string): string[] {
-  return [
-    `top="$( (tar -tzf "${archivePath}" || true) | grep -v "^pax_global_header$" | head -n 1 | cut -d/ -f1 )"`,
-    `if [ -z "$top" ]; then echo "failed to detect top-level archive directory for ${label}" >&2; exit 1; fi`,
-  ]
+export function fetchGithubTree(
+  slug: string,
+  gitRef: string,
+  subdirs: readonly string[] = [],
+): Directory {
+  let container = gitArchiveContainer()
+  if (!isImmutableGitRef(gitRef)) {
+    // Cache-bust once per UTC day so fallback floating refs track upstream commits without thrashing within a day.
+    container = container.withEnvVariable("CORPUS_HEAD_DAY", currentUtcDay())
+  }
+
+  const script = [
+    'slug="$1"',
+    'ref="$2"',
+    "shift 2",
+    'repo_url="https://github.com/${slug}.git"',
+    "fetched=0",
+    "for attempt in 1 2 3 4 5; do",
+    "  rm -rf /tmp/repo",
+    "  git init -q /tmp/repo",
+    '  git -C /tmp/repo remote add origin "$repo_url"',
+    '  if git -c protocol.version=2 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 -C /tmp/repo fetch -q --depth 1 --no-tags origin "$ref"; then',
+    "    fetched=1",
+    "    break",
+    "  fi",
+    '  if [ "$attempt" -lt 5 ]; then',
+    '    echo "git fetch failed for ${slug}@${ref} (attempt ${attempt}/5); retrying..." >&2',
+    '    sleep "$((attempt * 5))"',
+    "  fi",
+    "done",
+    'if [ "$fetched" -ne 1 ]; then',
+    '  echo "failed to fetch ${slug}@${ref} after 5 attempts" >&2',
+    "  exit 1",
+    "fi",
+    "mkdir -p /out",
+    "rm -f /tmp/archive.failed",
+    'if [ "$#" -gt 0 ]; then',
+    '  (git -C /tmp/repo archive --format=tar FETCH_HEAD -- "$@" || { touch /tmp/archive.failed; exit 1; }) | tar -xf - -C /out',
+    "else",
+    "  (git -C /tmp/repo archive --format=tar FETCH_HEAD || { touch /tmp/archive.failed; exit 1; }) | tar -xf - -C /out",
+    "fi",
+    "if [ -e /tmp/archive.failed ]; then",
+    "  exit 1",
+    "fi",
+    "rm -rf /tmp/repo",
+  ].join("\n")
+
+  return container
+    .withExec(["sh", "-ec", script, "--", slug, gitRef, ...subdirs])
+    .directory("/out")
 }
 
 async function resolveGithubRefShas(
@@ -66,15 +85,16 @@ async function resolveGithubRefShas(
 
   const commands = targets.map(
     (t) =>
-      `(sha="$(git ls-remote https://github.com/${t.slug}.git ${t.gitRef} | awk 'NR==1{print $1}')" && printf '%s\\t%s\\n' '${t.id}' "$sha" > "/tmp/sha-${t.id}") &`,
+      `(for attempt in 1 2 3; do if sha="$(git -c protocol.version=2 ls-remote "https://github.com/${t.slug}.git" "${t.gitRef}" | awk 'NR==1{print $1}')" && [ -n "$sha" ]; then printf '%s\\t%s\\n' '${t.id}' "$sha" > "/tmp/sha-${t.id}"; exit 0; fi; if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 2))"; fi; done) &`,
   )
-  const stdout = await dag
-    .container()
-    .from(IMAGES.alpine)
-    .withExec(["apk", "add", "--no-cache", "git"])
+  const stdout = await gitArchiveContainer()
     // Cache-bust once per UTC day so floating refs track upstream commits without thrashing within a day.
     .withEnvVariable("CORPUS_HEAD_DAY", currentUtcDay())
-    .withExec(["sh", "-ec", `${commands.join("\n")}\nwait\ncat /tmp/sha-*`])
+    .withExec([
+      "sh",
+      "-ec",
+      `${commands.join("\n")}\nwait\ncat /tmp/sha-* 2>/dev/null || true`,
+    ])
     .stdout()
 
   const shas = new Map<string, string>()

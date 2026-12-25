@@ -2,7 +2,7 @@
  * Individual conformance evaluation, inspection, merge, and report assembly jobs.
  */
 import { dag, Directory, File, Secret } from "@dagger.io/dagger"
-import { detectArchiveTopLines, fetchArchive } from "../utils/archive.js"
+import { fetchGithubTree } from "../utils/archive.js"
 import {
   ExperimentalTarget,
   JDK_RELEASES,
@@ -17,34 +17,24 @@ import { WorkspaceChecks } from "./checks.js"
 /**
  * Evaluates parser conformance against all pinned library corpora.
  */
-export function evaluatePinnedCorpora(xtaskBin: File, githubToken?: Secret): File {
+export function evaluatePinnedCorpora(xtaskBin: File, _githubToken?: Secret): File {
   let container = xtaskContainer(xtaskBin)
 
-  const unpackLines: string[] = ["mkdir -p /stage /out"]
   const validArgs: string[] = []
   for (const corpus of PINNED_CORPORA) {
-    const archivePath = `/tmp/archive-${corpus.id}.tar.gz`
-    container = container.withMountedFile(
-      archivePath,
-      fetchArchive(corpus.url, githubToken),
+    const tree = fetchGithubTree(corpus.slug, `refs/tags/${corpus.tag}`, [
+      corpus.subdir,
+    ])
+    container = container.withMountedDirectory(
+      `/stage/${corpus.id}`,
+      tree.directory(corpus.subdir),
     )
-    unpackLines.push(
-      `mkdir -p "/stage/${corpus.id}-tmp"`,
-      ...detectArchiveTopLines(archivePath, corpus.id),
-      `tar -xzf "${archivePath}" -C "/stage/${corpus.id}-tmp" "$top/${corpus.subdir}"`,
-      `mv "/stage/${corpus.id}-tmp/$top/${corpus.subdir}" "/stage/${corpus.id}"`,
-      `rm -rf "/stage/${corpus.id}-tmp"`,
-    )
-    validArgs.push(`--valid "${corpus.id}=/stage/${corpus.id}"`)
+    validArgs.push("--valid", `${corpus.id}=/stage/${corpus.id}`)
   }
 
-  const script = [
-    ...unpackLines,
-    `/usr/local/bin/xtask conformance ${validArgs.join(" ")} --out /out`,
-    "rm -rf /stage",
-  ].join("\n")
-
-  return container.withExec(["sh", "-ec", script]).file("/out/report.json")
+  return container
+    .withExec(["/usr/local/bin/xtask", "conformance", ...validArgs, "--out", "/out"])
+    .file("/out/report.json")
 }
 
 /**
@@ -54,45 +44,43 @@ export function evaluateJdkRelease(
   xtaskBin: File,
   entry: JdkReleaseEntry,
   includePreview: boolean,
-  githubToken?: Secret,
+  _githubToken?: Secret,
 ): Promise<File> {
-  const archiveUrl = `https://github.com/${entry.repo}/archive/refs/tags/${entry.tag}.tar.gz`
   const previewSubdir = includePreview ? entry.langtoolsSubdir : undefined
-  const extractPaths = (
-    previewSubdir ? [...entry.srcSubdirs, previewSubdir] : [...entry.srcSubdirs]
-  ).map((sub) => `"$top/${sub}"`)
-
-  const srcMoveLines =
+  const subdirs = previewSubdir
+    ? [...entry.srcSubdirs, previewSubdir]
+    : [...entry.srcSubdirs]
+  const tree = fetchGithubTree(entry.repo, `refs/tags/${entry.tag}`, subdirs)
+  const srcDir =
     entry.srcSubdirs.length === 1
-      ? [`mv "/stage/$top/${entry.srcSubdirs[0]}" /stage/jdk-src`]
-      : entry.srcSubdirs.flatMap((sub) => [
-          `mkdir -p "$(dirname "/stage/jdk-src/${sub}")"`,
-          `mv "/stage/$top/${sub}" "/stage/jdk-src/${sub}"`,
-        ])
+      ? tree.directory(entry.srcSubdirs[0])
+      : previewSubdir
+        ? tree.withoutDirectory(previewSubdir)
+        : tree
 
-  const previewMoveLines = previewSubdir
-    ? [`mv "/stage/$top/${previewSubdir}" /stage/jdk-preview`]
-    : []
+  let container = xtaskContainer(xtaskBin).withMountedDirectory(
+    "/stage/jdk-src",
+    srcDir,
+  )
+  const args = [
+    "/usr/local/bin/xtask",
+    "conformance",
+    "--valid",
+    `jdk-${entry.release}=/stage/jdk-src@${entry.release}`,
+  ]
+  if (previewSubdir) {
+    container = container.withMountedDirectory(
+      "/stage/jdk-preview",
+      tree.directory(previewSubdir),
+    )
+    args.push(
+      "--preview-jtreg",
+      `jdk-${entry.release}-preview=/stage/jdk-preview@${entry.release}+preview`,
+    )
+  }
+  args.push("--out", "/out")
 
-  const previewFlag = previewSubdir
-    ? ` --preview-jtreg "jdk-${entry.release}-preview=/stage/jdk-preview@${entry.release}+preview"`
-    : ""
-
-  const script = [
-    "mkdir -p /stage /out",
-    ...detectArchiveTopLines("/tmp/archive.tar.gz", `jdk-${entry.release}`),
-    `tar -xzf /tmp/archive.tar.gz -C /stage ${extractPaths.join(" ")}`,
-    ...srcMoveLines,
-    ...previewMoveLines,
-    `/usr/local/bin/xtask conformance --valid "jdk-${entry.release}=/stage/jdk-src@${entry.release}"${previewFlag} --out /out`,
-    "rm -rf /stage",
-  ].join("\n")
-
-  return xtaskContainer(xtaskBin)
-    .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
-    .withExec(["sh", "-ec", script])
-    .file("/out/report.json")
-    .sync()
+  return container.withExec(args).file("/out/report.json").sync()
 }
 
 /**
@@ -102,25 +90,30 @@ export function evaluateExperimentalTarget(
   xtaskBin: File,
   target: ExperimentalTarget,
   sha?: string,
-  githubToken?: Secret,
+  _githubToken?: Secret,
 ): Promise<File> {
-  const archiveUrl = sha
-    ? `https://github.com/${target.slug}/archive/${sha}.tar.gz`
-    : `https://github.com/${target.slug}/archive/refs/heads/${target.branch}.tar.gz`
-
-  const script = [
-    "mkdir -p /stage /out",
-    ...detectArchiveTopLines("/tmp/archive.tar.gz", target.id),
-    `tar -xzf /tmp/archive.tar.gz -C /stage "$top/${target.srcSubdir}" "$top/${target.previewJtregSubdir}"`,
-    `mv "/stage/$top/${target.srcSubdir}" /stage/src`,
-    `mv "/stage/$top/${target.previewJtregSubdir}" /stage/preview`,
-    `/usr/local/bin/xtask conformance --valid "${target.id}-src=/stage/src@${target.release}+preview" --preview-jtreg "${target.id}-preview=/stage/preview@${target.release}+preview" --out /out`,
-    "rm -rf /stage",
-  ].join("\n")
+  const gitRef = sha ?? `refs/heads/${target.branch}`
+  const tree = fetchGithubTree(target.slug, gitRef, [
+    target.srcSubdir,
+    target.previewJtregSubdir,
+  ])
 
   return xtaskContainer(xtaskBin)
-    .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
-    .withExec(["sh", "-ec", script])
+    .withMountedDirectory("/stage/src", tree.directory(target.srcSubdir))
+    .withMountedDirectory(
+      "/stage/preview",
+      tree.directory(target.previewJtregSubdir),
+    )
+    .withExec([
+      "/usr/local/bin/xtask",
+      "conformance",
+      "--valid",
+      `${target.id}-src=/stage/src@${target.release}+preview`,
+      "--preview-jtreg",
+      `${target.id}-preview=/stage/preview@${target.release}+preview`,
+      "--out",
+      "/out",
+    ])
     .file("/out/report.json")
     .sync()
 }
@@ -180,27 +173,27 @@ export function runDiagConformance(
   xtaskBin: File,
   phase: string,
   jdkSpec: string,
-  githubToken?: Secret,
+  _githubToken?: Secret,
 ): File {
   const jdkTag = resolveJdkTag(jdkSpec)
   const entry = JDK_RELEASES.find((r) => r.tag === jdkTag)
   const repo = entry?.repo ?? "openjdk/jdk"
-  const archiveUrl = `https://github.com/${repo}/archive/refs/tags/${jdkTag}.tar.gz`
   const subdir = "test/langtools/tools/javac"
   const selectedPhase = phase.trim() || "syntax"
-
-  const script = [
-    "mkdir -p /stage /out",
-    ...detectArchiveTopLines("/tmp/archive.tar.gz", jdkTag),
-    `tar -xzf /tmp/archive.tar.gz -C /stage "$top/${subdir}"`,
-    `mv "/stage/$top/${subdir}" /stage/langtools`,
-    '/usr/local/bin/xtask diag-conformance --phase "$1" --corpus-dir /stage/langtools --out /out/diagnostics.json',
-    "rm -rf /stage",
-  ].join("\n")
+  const tree = fetchGithubTree(repo, `refs/tags/${jdkTag}`, [subdir])
 
   return xtaskContainer(xtaskBin)
-    .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
-    .withExec(["sh", "-ec", script, "--", selectedPhase])
+    .withMountedDirectory("/stage/langtools", tree.directory(subdir))
+    .withExec([
+      "/usr/local/bin/xtask",
+      "diag-conformance",
+      "--phase",
+      selectedPhase,
+      "--corpus-dir",
+      "/stage/langtools",
+      "--out",
+      "/out/diagnostics.json",
+    ])
     .file("/out/diagnostics.json")
 }
 
@@ -217,27 +210,22 @@ export async function inspectWorkspaceRepo(
   javaAnalyzerBin: File,
   repo: WorkspaceRepo,
   sha?: string,
-  githubToken?: Secret,
+  _githubToken?: Secret,
 ): Promise<WorkspaceRepoInspection> {
-  const archiveUrl = sha
-    ? `https://github.com/${repo.slug}/archive/${sha}.tar.gz`
-    : `https://github.com/${repo.slug}/archive/HEAD.tar.gz`
+  const tree = fetchGithubTree(repo.slug, sha ?? "HEAD")
+  const repoDir = `/stage/${repo.id}`
 
   const inspectScript = [
-    "mkdir -p /stage /out",
-    "tar -xzf /tmp/archive.tar.gz -C /stage",
-    'repo_dir="$(find /stage -mindepth 1 -maxdepth 1 -type d | head -n 1)"',
-    'if [ -z "$repo_dir" ]; then echo "failed to find extracted repository directory" >&2; exit 1; fi',
+    "mkdir -p /out",
     'start_ms="$(date +%s%3N)"',
-    '/usr/local/bin/java-analyzer inspect --json --show-errors "$repo_dir" > /out/inspect.json',
+    '/usr/local/bin/java-analyzer inspect --json --show-errors "$1" > /out/inspect.json',
     'end_ms="$(date +%s%3N)"',
     'printf \'%s\' "$((end_ms - start_ms))" > /out/elapsed.ms',
-    "rm -rf /stage",
   ].join("\n")
 
   const outDir = await javaAnalyzerContainer(javaAnalyzerBin)
-    .withMountedFile("/tmp/archive.tar.gz", fetchArchive(archiveUrl, githubToken))
-    .withExec(["sh", "-ec", inspectScript])
+    .withMountedDirectory(repoDir, tree)
+    .withExec(["sh", "-ec", inspectScript, "--", repoDir])
     .directory("/out")
     .sync()
 

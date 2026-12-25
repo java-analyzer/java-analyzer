@@ -179,8 +179,8 @@ All workspace inputs use `@argument({ defaultPath: "/", ignore: [...] })` exclud
 | `dagger call release-notes --tag=<tag>` | `File` | Runs `cargo xtask release-prep <ver> --check` (on `v*` tags) and `git-cliff` to produce `release-notes.md`. |
 
 #### Corpus Caching Strategy
-- **Pinned corpora (`commons-lang`, `jackson-core`, `guava`, `google-java-format`) & tagged OpenJDK (`jdk-<N>-ga`):** Downloaded via `dag.http(url)`. BuildKit caches immutable archive blobs across runs. For `jdk-spec=latest` / `lts`, the module resolves the Adoptium release number (`api.adoptium.net`) and then requests the immutable `jdk-<ver>-ga.tar.gz` URL via `dag.http(...)`.
-- **Floating `workspace-corpus` repositories (`HEAD`):** Rather than downloading an uncacheable `archive/HEAD.tar.gz` or permanently caching a stale `HEAD`, the module resolves each repo's current default-branch commit SHA via GitHub's refs API (or `git ls-remote`) and passes the immutable `https://github.com/<owner>/<repo>/archive/<sha>.tar.gz` URL to `dag.http(...)`. Repositories that haven't moved since the previous run hit cache instantly; repositories with new upstream commits automatically fetch the fresh tarball.
+- **Pinned corpora (`commons-lang`, `jackson-core`, `guava`, `google-java-format`) & tagged OpenJDK (`jdk-<N>-ga`):** Fetched via shallow, secret-free `git fetch --depth 1 --no-tags` over Git smart HTTP and extracted with `git archive --format=tar` piped into GNU `tar` (removing `.git` inside the same step so only the requested subdirectories are cached). Avoiding `codeload.github.com` tarballs eliminates per-IP HTTP `429` throttling, and omitting ephemeral `GITHUB_TOKEN` secrets preserves BuildKit `type=gha` cache keys deterministically across runs.
+- **Floating `workspace-corpus` & experimental repositories (`HEAD` / branch tips):** Resolved once per UTC day via `git ls-remote` (retried over Git smart HTTP protocol v2) into immutable 40-char commit SHAs before calling `fetchGithubTree(slug, sha)`. Repositories that haven't moved since the previous run hit BuildKit cache across days; repositories with new upstream commits automatically fetch the fresh tree.
 
 ---
 
@@ -197,7 +197,7 @@ All workspace inputs use `@argument({ defaultPath: "/", ignore: [...] })` exclud
    - `prepare` calls `dagger call release-notes --tag=... export --path=target/release-notes/release-notes.md`.
    - Linux `x86_64-unknown-linux-musl` (`ubuntu-latest`) and `aarch64-unknown-linux-musl` (`ubuntu-24.04-arm`) call `dagger call dist-linux --target=... --tag=... export --path=target/dist`, followed by `actions/attest-build-provenance@v2`.
    - `package-vscode` calls `dagger call package-vscode export --path=editors/vscode/java-analyzer.vsix`, followed by `actions/attest-build-provenance@v2`.
-   - `macos-latest` (`aarch64-apple-darwin`, `x86_64-apple-darwin`), `windows-latest` (`x86_64-pc-windows-msvc`), `publish`, and `publish-registries` remain native GitHub Actions steps.
+   - `build-macos` builds both `aarch64-apple-darwin` and `x86_64-apple-darwin` inside a single `macos-latest` job (reusing the native `aarch64` binary for `x86_64` completions to avoid acquiring a second scarce macOS arm64 runner), while `build-windows` builds `x86_64-pc-windows-msvc` on `windows-latest`; `publish` and `publish-registries` remain native GitHub Actions steps.
 
 ---
 

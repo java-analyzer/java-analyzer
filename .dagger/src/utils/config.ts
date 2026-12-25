@@ -69,29 +69,34 @@ export const GIT_WORKSPACE_IGNORE = [
 
 export interface PinnedCorpus {
   readonly id: string
-  readonly url: string
+  readonly slug: string
+  readonly tag: string
   readonly subdir: string
 }
 
 export const PINNED_CORPORA: readonly PinnedCorpus[] = [
   {
     id: "commons-lang",
-    url: "https://github.com/apache/commons-lang/archive/refs/tags/rel/commons-lang-3.17.0.tar.gz",
+    slug: "apache/commons-lang",
+    tag: "rel/commons-lang-3.17.0",
     subdir: "src/main/java",
   },
   {
     id: "google-java-format",
-    url: "https://github.com/google/google-java-format/archive/refs/tags/v1.24.0.tar.gz",
+    slug: "google/google-java-format",
+    tag: "v1.24.0",
     subdir: "core/src/main/java",
   },
   {
     id: "guava",
-    url: "https://github.com/google/guava/archive/refs/tags/v33.4.0.tar.gz",
+    slug: "google/guava",
+    tag: "v33.4.0",
     subdir: "guava/src",
   },
   {
     id: "jackson-core",
-    url: "https://github.com/FasterXML/jackson-core/archive/refs/tags/jackson-core-2.18.2.tar.gz",
+    slug: "FasterXML/jackson-core",
+    tag: "jackson-core-2.18.2",
     subdir: "src/main/java",
   },
 ]

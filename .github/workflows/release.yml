@@ -107,75 +107,110 @@ jobs:
           path: target/dist/*
           if-no-files-found: error
 
-  build-native:
-    name: Build Native (${{ matrix.target }})
+  build-macos:
+    name: Build macOS (aarch64 & x86_64)
     needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            cross: false
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            cross: true
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
-            cross: false
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: apple-darwin
 
-      - name: Build host binary for shell completions (cross-compile)
-        if: matrix.cross
-        shell: bash
-        run: cargo build --release -p java-analyzer
-
-      - name: Build release binary
-        shell: bash
-        run: cargo build --release --target ${{ matrix.target }} -p java-analyzer
-
-      - name: Package release archive
+      - name: Build release binaries for macOS targets and xtask
         shell: bash
         run: |
           set -euo pipefail
-          args=(--target "${{ matrix.target }}" --tag "${{ needs.prepare.outputs.tag }}" --out-dir target/dist)
-          if [ "${{ matrix.cross }}" = "true" ]; then
-            args+=(--completions-bin target/release/java-analyzer)
-          fi
-          cargo xtask dist "${args[@]}"
+          cargo build --release --target aarch64-apple-darwin -p java-analyzer
+          cargo build --release --target x86_64-apple-darwin -p java-analyzer
+          cargo build --release -p xtask
 
-      - name: Smoke test unpacked archive (macOS)
-        if: matrix.os != 'windows-latest' && !matrix.cross
+      - name: Package macOS release archives
         shell: bash
         run: |
           set -euo pipefail
           tag="${{ needs.prepare.outputs.tag }}"
-          target="${{ matrix.target }}"
-          stem="java-analyzer-${tag}-${target}"
-          archive="target/dist/${stem}.tar.gz"
+          target/release/xtask dist \
+            --target aarch64-apple-darwin \
+            --tag "$tag" \
+            --out-dir target/dist/aarch64-apple-darwin
+          target/release/xtask dist \
+            --target x86_64-apple-darwin \
+            --tag "$tag" \
+            --completions-bin target/aarch64-apple-darwin/release/java-analyzer \
+            --out-dir target/dist/x86_64-apple-darwin
+
+      - name: Smoke test unpacked macOS archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ needs.prepare.outputs.tag }}"
           stage="$(mktemp -d)"
           trap 'rm -rf "$stage"' EXIT
-          tar -xzf "$archive" -C "$stage"
-          "$stage/$stem/java-analyzer" --version
-          test -s "$stage/$stem/completions/_java-analyzer"
-          test -s "$stage/$stem/completions/java-analyzer.bash"
-          test -s "$stage/$stem/completions/java-analyzer.fish"
-          (cd target/dist && shasum -a 256 -c SHA256SUMS)
+
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            stem="java-analyzer-${tag}-${target}"
+            archive="target/dist/${target}/${stem}.tar.gz"
+            tar -xzf "$archive" -C "$stage"
+            test -x "$stage/$stem/java-analyzer"
+            test -s "$stage/$stem/completions/_java-analyzer"
+            test -s "$stage/$stem/completions/java-analyzer.bash"
+            test -s "$stage/$stem/completions/java-analyzer.fish"
+            test -s "target/dist/${target}/BUILD_INFO.json"
+            (cd "target/dist/${target}" && shasum -a 256 -c SHA256SUMS)
+          done
+
+          "$stage/java-analyzer-${tag}-aarch64-apple-darwin/java-analyzer" --version
+          file "$stage/java-analyzer-${tag}-x86_64-apple-darwin/java-analyzer" | grep -q 'Mach-O 64-bit executable x86_64'
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: target/dist/*/java-analyzer-*.tar.gz
+
+      - name: Upload aarch64-apple-darwin artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-aarch64-apple-darwin
+          path: target/dist/aarch64-apple-darwin/*
+          if-no-files-found: error
+
+      - name: Upload x86_64-apple-darwin artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-x86_64-apple-darwin
+          path: target/dist/x86_64-apple-darwin/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x86_64-pc-windows-msvc)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-pc-windows-msvc
+
+      - name: Build release binary
+        shell: bash
+        run: cargo build --release --target x86_64-pc-windows-msvc -p java-analyzer
+
+      - name: Package release archive
+        shell: bash
+        run: cargo xtask dist --target x86_64-pc-windows-msvc --tag "${{ needs.prepare.outputs.tag }}" --out-dir target/dist
 
       - name: Smoke test unpacked archive (Windows)
-        if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           $tag = "${{ needs.prepare.outputs.tag }}"
-          $target = "${{ matrix.target }}"
+          $target = "x86_64-pc-windows-msvc"
           $stem = "java-analyzer-$tag-$target"
           $archive = "target/dist/$stem.zip"
           $stage = Join-Path $env:RUNNER_TEMP "smoke-$stem"
@@ -186,14 +221,12 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: |
-            target/dist/java-analyzer-*.tar.gz
-            target/dist/java-analyzer-*.zip
+          subject-path: target/dist/java-analyzer-*.zip
 
       - name: Upload target artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ matrix.target }}
+          name: dist-x86_64-pc-windows-msvc
           path: target/dist/*
           if-no-files-found: error
 
@@ -228,7 +261,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [prepare, build-linux, build-native, package-vscode]
+    needs: [prepare, build-linux, build-macos, build-windows, package-vscode]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
