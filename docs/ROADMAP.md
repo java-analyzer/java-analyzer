@@ -2,21 +2,21 @@
 
 ## Pre-1.0 Versioning & Stability Policy
 
-> See **[comparison.md](comparison.md)** for a side-by-side matrix comparing `java-analyzer` (`v0.1` shipped vs. `v0.2`–`v0.6` planned) against Eclipse `jdtls`, Oracle/NetBeans `nbls`, `jls`, and JetBrains' IntelliJ Server.
+> See **[comparison.md](comparison.md)** for a side-by-side matrix comparing `java-analyzer` ([`v0.1`][v0.1.0] shipped vs. [`v0.2`][v0.2.0]–`v0.6` planned) against Eclipse `jdtls`, Oracle/NetBeans `nbls`, `jls`, and JetBrains' IntelliJ Server.
 
 Prior to `v1.0.0`, minor `0.x.0` milestones track cohesive user-facing capability tiers. Until `v1.0.0` readiness:
 - **Clean evolution over legacy shims:** `.java-analyzer.toml`, `javafmt.toml`, and CLI schemas may evolve cleanly across `0.x` releases without carrying backwards-compatibility shims; formal config/CLI backwards-compatibility guarantees begin at **`v1.0.0`**.
 - **Independent formatter packaging:** Because `crates/java-fmt` depends solely on `crates/syntax` (zero Salsa/HIR coupling), the single multicall `java-fmt` binary (and its `argv[0]` Unix symlink aliases) ships in lockstep with workspace releases starting in `v0.5.0` (or earlier if pulled forward).
-- **Mandatory human audit & hand-coded validation before every release:** No release (`v0.2.0` through `v1.0.0`) is cut until the maintainer has manually reviewed the milestone's changes and validated maintainability by implementing a small feature of their own **without AI coding involvement**, culminating in a full-codebase manual audit before `v1.0.0` (see **[release-human-audit-gate.md](plans/release-human-audit-gate.md)**).
+- **Mandatory human audit & hand-coded validation before every release:** No release ([`v0.2.0`][v0.2.0] through `v1.0.0`) is cut until the maintainer has manually reviewed the milestone's changes and validated maintainability by implementing a small feature of their own **without AI coding involvement**, culminating in a full-codebase manual audit before `v1.0.0` (see **[release-human-audit-gate.md](plans/release-human-audit-gate.md)**).
 
 | Milestone | Theme | Specs & Deliverables | Status |
 |-----------|-------|----------------------|--------|
-| **`v0.1.0`** | **Core Semantic Engine & Fast Navigation** | **0001–0009** (done), **0017–0018** (done), **0020 Phase A** (done), **0021 Phase 1** (done), **0022** (done), Zed/VSCode/Neovim/Helix clients | Released |
-| **`v0.2.0`** | **Authoring Essentials & Public Docs Portal** | **0010** (done), **0011** (done), **0015 Phase 1** (done), **0019** (Astro/Starlight GitHub Pages site & Diátaxis docs) | In Progress |
+| **[`v0.1.0`][v0.1.0]** | **Core Semantic Engine & Fast Navigation** | **0001–0009** (done), **0017–0018** (done), **0020 Phase A** (done), **0021 Phase 1** (done), **0022** (done), Zed/VSCode/Neovim/Helix clients | [Released][v0.1.0] |
+| **[`v0.2.0`][v0.2.0]** | **Authoring Essentials & Public Docs Portal** | **0010** (done), **0011** (done), **0015 Phase 1** (done), **0019** (Astro/Starlight GitHub Pages site & Diátaxis docs) | In Progress ([nightly]) |
 | **`v0.3.0`** | **Live Typechecking, Null-Safety & Quick-Fixes** | **0012** (Semantic Diagnostics, Quick-Fix Code Actions, New Java Type Templates), **0020 Phase B** (Semantic Diagnostic Conformance), **0021 Phase 2** (Null-Safety Inspections) | Planned |
 | **`v0.4.0`** | **Rich Editor Ergonomics** | **0013** (`signatureHelp`, `inlayHint` for `var`/chains/params, `semanticTokens/full`, `foldingRange`) | Planned |
 | **`v0.5.0`** | **Native Java Formatter (`java-fmt`)** | **0014** (`crates/java-fmt` pure CST library + `crates/java-fmt-cli` shipping `java-fmt`, `google-java-format`, `palantir-java-format` entrypoints + LSP `formatting` / `rangeFormatting`) | Planned |
-| **`v0.6.0`** | **Build Ecosystem, Watching & Scale** | **0015 Phases 2–3** (`didChangeWatchedFiles`, optional bytecode view & opt-in `-sources.jar` fetch; Phase 1 pulled into `v0.2.0`, Bazel/Mill/sbt/Elide/JBang & `usage-config` done), **0016** (Incremental sync, cancellation, `$/progress`, client packaging) | Planned |
+| **`v0.6.0`** | **Build Ecosystem, Watching & Scale** | **0015 Phases 2–3** (`didChangeWatchedFiles`, optional bytecode view & opt-in `-sources.jar` fetch; Phase 1 pulled into [`v0.2.0`][v0.2.0], Bazel/Mill/sbt/Elide/JBang & `usage-config` done), **0016** (Incremental sync, cancellation, `$/progress`, client packaging) | Planned |
 | **`v1.0.0`** | **Production Readiness, Human Audit & Stability Guarantee** | **Full-codebase manual human audit & hand-coded validation sign-off** ([release-human-audit-gate.md](plans/release-human-audit-gate.md)), corpus burn-in, 9-repo benchmark sign-off, published editor marketplace extensions, and **config/CLI backwards-compatibility guarantee** | Target (Blocked on Manual Audit) |
 
 ---
@@ -82,14 +82,14 @@ flowchart LR
 
 ---
 
-## Release Infrastructure Track (`[v0.1.0]`)
+## Release Infrastructure Track ([`[v0.1.0]`][v0.1.0])
 
 - **Spec 0022 — Release Process, Packaging & Publishing** *(Accepted in [0022-release-process-and-publishing.md](specs/0022-release-process-and-publishing.md))*
   - Cross-platform GitHub Releases (`java-analyzer/java-analyzer`), `cargo xtask release-prep`, `mise` & `cargo-binstall` support, auto-downloading/auto-upgrading Zed & universal VS Code extensions, and nightly real-world corpus CI.
 
 ---
 
-## Phase 1: Core Semantic Engine (`hir`) — Target: `v0.1.0`
+## Phase 1: Core Semantic Engine (`hir`) — Target: [`v0.1.0`][v0.1.0]
 *Goal: Understand real-world Java codebases (JDK standard library, JAR dependencies, inheritance, generics, `var`, nullability, and module boundaries).*
 
 - **Spec 0006 — JDK & JAR Binary Classpath Indexing** *(Done)*
@@ -100,17 +100,17 @@ flowchart LR
 
 ---
 
-## Phase 2: Daily-Driver IDE Features (`ide` + `java-analyzer` + `editors/`) — Targets: `v0.2.0` – `v0.5.0`
+## Phase 2: Daily-Driver IDE Features (`ide` + `java-analyzer` + `editors/`) — Targets: [`v0.2.0`][v0.2.0] – `v0.5.0`
 *Goal: Make `java-analyzer` genuinely productive for day-to-day Java editing.*
 
-- **Spec 0010 — Code Completion (`textDocument/completion` & `completionItem/resolve`)** `[v0.2.0]` *(Done in [0010-code-completion.md](specs/0010-code-completion.md))*
+- **Spec 0010 — Code Completion (`textDocument/completion` & `completionItem/resolve`)** [`[v0.2.0]`][v0.2.0] *(Done in [0010-code-completion.md](specs/0010-code-completion.md))*
   - Dot completion (`receiver.`) with inherited, generic-substituted, and nullability-annotated members.
   - Scope completion (locals, parameters, fields, methods, types in scope).
   - Workspace & JDK type completion with automatic `import` insertion (`additionalTextEdits`), plus keyword/snippet completions.
-- **Spec 0011 — Find References, Workspace Symbols & Rename** `[v0.2.0]` *(Done in [0011-references-symbols-and-rename.md](specs/0011-references-symbols-and-rename.md); follow-ups in [0011-references-and-rename-followups.md](plans/0011-references-and-rename-followups.md))*
+- **Spec 0011 — Find References, Workspace Symbols & Rename** [`[v0.2.0]`][v0.2.0] *(Done in [0011-references-symbols-and-rename.md](specs/0011-references-symbols-and-rename.md); follow-ups in [0011-references-and-rename-followups.md](plans/0011-references-and-rename-followups.md))*
   - `textDocument/references`, `textDocument/documentHighlight`, `workspace/symbol`.
   - Safe `textDocument/prepareRename` and `textDocument/rename` across files (respecting shadowing and overrides).
-- **Spec 0019 — Statically Generated GitHub Pages Site & Documentation** `[v0.2.0]` *(Accepted in [0019-github-pages-site-and-documentation.md](specs/0019-github-pages-site-and-documentation.md))*
+- **Spec 0019 — Statically Generated GitHub Pages Site & Documentation** [`[v0.2.0]`][v0.2.0] *(Accepted in [0019-github-pages-site-and-documentation.md](specs/0019-github-pages-site-and-documentation.md))*
   - Astro + Starlight static site at `https://java-analyzer.github.io/` (`java-analyzer/java-analyzer.github.io`) with a 3-pillar landing page (what it is, why consider it, how to start using it), [Diátaxis](https://diataxis.fr/) end-user documentation (`Tutorials`, `How-to Guides`, `Reference`, `Explanation`), a Diátaxis-structured `Contributors` section, auto-synced canonical reports/specs (`CONFORMANCE.md`, `BENCHMARKS.md`, interactive Vega-Lite `/benchmarks/report/`, `docs/ROADMAP.md`, `docs/comparison.md`, `docs/specs/*.md`), and GitHub Actions deployment.
 - **Spec 0012 (+ Spec 0020 Phase B & Spec 0021 Phase 2) — Semantic & Nullability Diagnostics, Quick-Fixes & Type Templates** `[v0.3.0]`
   - Semantic diagnostics: unresolved types/symbols, type mismatches, unused imports/locals, unimplemented abstract methods, invalid `@Override` (`javac`-familiar headlines + `rustc`-style spans, related info, and `help:` hints, verified by **Spec 0020 Phase B** Tier 1 snapshots & Tier 2 `diag-conformance --phase all`).
@@ -131,8 +131,8 @@ flowchart LR
 ## Phase 3: Ecosystem, Build Tools & Scale (`java-analyzer` + `editors/`) — Target: `v0.6.0` → `v1.0.0`
 *Goal: Smooth experience on large multi-module repositories, diverse build systems, and `1.0` stability.*
 
-- **Spec 0015 — Dependency Resolution, Binary Sources & Live File Watching** `[v0.2.0 Phase 1 / v0.6.0 Phases 2–3]` *(Accepted in [0015-dependency-resolution-and-file-watching.md](specs/0015-dependency-resolution-and-file-watching.md))*
-  - **Phase 1 (`v0.2.0`):** Resolve Maven/Ivy/Gradle/Coursier coordinates (and transitive local `.pom` closure) from local caches (`~/.m2`, `~/.gradle`, Coursier, `~/.ivy2`), discover companion `*-sources.jar` / `*-javadoc.jar` across flat and hashed layouts, and execute `classpath_command`.
+- **Spec 0015 — Dependency Resolution, Binary Sources & Live File Watching** ([`v0.2.0`][v0.2.0] Phase 1 / `v0.6.0` Phases 2–3) *(Accepted in [0015-dependency-resolution-and-file-watching.md](specs/0015-dependency-resolution-and-file-watching.md))*
+  - **Phase 1 ([`v0.2.0`][v0.2.0]):** Resolve Maven/Ivy/Gradle/Coursier coordinates (and transitive local `.pom` closure) from local caches (`~/.m2`, `~/.gradle`, Coursier, `~/.ivy2`), discover companion `*-sources.jar` / `*-javadoc.jar` across flat and hashed layouts, and execute `classpath_command`.
   - **Phases 2–3 (`v0.6.0`):** Configurable `binary_view` (`stub` / `bytecode`), optional `Show Bytecode`, opt-in `-sources.jar` fetch, and live `workspace/didChangeWatchedFiles` re-probing.
   - Already landed on `main`: Tier 2 manifest introspectors (Bazel, Mill, sbt, Elide, JBang) and `usage-config` unification ([usage-config-followups.md](plans/usage-config-followups.md)); remaining Spec 0004 follow-up is the inline readline/widget TUI for `java-analyzer configure`.
 - **Spec 0016 — Scale, Responsiveness & Editor Polish** `[v0.6.0]`
@@ -145,5 +145,9 @@ flowchart LR
 
 ## Release Gate: Per-Release Manual Audit, Hand-Coded Validation & `v1.0.0` Sign-Off
 
-- **Every Release (`v0.2.0` → `v1.0.0`+) ([release-human-audit-gate.md](plans/release-human-audit-gate.md))**: Before cutting any release tag, the maintainer manually audits the milestone diff (`<prev-tag>..HEAD`) and implements a small feature **by hand without AI coding involvement** to verify that the codebase remains intuitive and human-maintainable (refactoring/splitting any oversized or opaque modules first).
+- **Every Release ([`v0.2.0`][v0.2.0] → `v1.0.0`+) ([release-human-audit-gate.md](plans/release-human-audit-gate.md))**: Before cutting any release tag, the maintainer manually audits the milestone diff (`<prev-tag>..HEAD`) and implements a small feature **by hand without AI coding involvement** to verify that the codebase remains intuitive and human-maintainable (refactoring/splitting any oversized or opaque modules first).
 - **Blocking `v1.0.0` Gate**: In addition to per-release validation, `v1.0.0` requires a complete end-to-end manual human audit across every crate, CLI/CI pipeline, and editor extension.
+
+[v0.1.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/v0.1.0
+[v0.2.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly
+[nightly]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly

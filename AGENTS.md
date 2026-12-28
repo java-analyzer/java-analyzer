@@ -19,6 +19,10 @@ Java LSP in Rust, modeled after `rust-analyzer` using `rowan` (lossless CST) and
 7. **Verification Gate**: Run `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` before committing. Whenever adding or modifying CLI subcommands, `mise.toml` tasks, or external download/archive unpackers, also run a real smoke test of the affected command/task (verifying exact CLI flags and real unpacked paths) rather than relying on syntax checks alone.
 8. **Project-Local Skills**: Consult the curated Rust skills in `.agents/skills/` (`rust-best-practices`, `ms-rust-guidelines`, `rust-2024-idioms`) when writing, reviewing, or refactoring Rust code, loading only the specific chapter/rule files relevant to the task. Rule 6 takes precedence on any conflict.
 9. **Human Audit & Release Gate**: Never cut or tag any versioned `v*.*.*` release (`cargo xtask release-prep <VER>` or `v*` tag) until the maintainer has manually audited the milestone diff (`<prev-tag>..HEAD`) and validated maintainability by implementing a small feature **by hand without AI coding involvement**; additionally, `v1.0.0` is strictly blocked on a full-codebase manual human audit (`docs/plans/release-human-audit-gate.md`).
+10. **Documentation Version Links**: In Markdown docs (outside fenced code and `mermaid` blocks), link milestone versions via EOF reference-style definitions (`[`vX.Y`][vX.Y.Z]` / `[`vX.Y.Z`][vX.Y.Z]`):
+    - **Released versions** point to their GitHub Release tag (`[vX.Y.Z]: https://github.com/java-analyzer/java-analyzer/releases/tag/vX.Y.Z`).
+    - **The active in-progress milestone** (next release on `main`) points to the rolling nightly release (`[vX.Y.Z]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly`), noting `nightly` availability in user-facing capability tables (`docs/comparison.md`).
+    - **Future planned versions** stay unlinked (`vX.Y` / `vX.Y.Z`) until work on that milestone begins or it is released. On release cut, flip `[vX.Y.Z]:` from `nightly` to `vX.Y.Z` and add the next active milestone's `nightly` link.
 
 ## Tooling
 1. **Prefer jujutsu over git**: `jj` is a modern, feature-rich Git client.
