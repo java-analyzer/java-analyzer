@@ -324,3 +324,55 @@ jobs:
       - name: Publish to VS Code Marketplace
         if: env.VSCE_PAT != ''
         run: npx @vscode/vsce publish --packagePath release-vsix/*.vsix -p "$VSCE_PAT"
+
+  update-doc-links:
+    name: Update Documentation Version Links
+    if: github.event_name == 'release' && !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      RELEASE_NAME: ${{ github.event.release.name }}
+      RELEASE_URL: ${{ github.event.release.html_url }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: xtask-doc-links
+      - name: Promote release links and verify Rule 10 invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask release-doc-links --tag "$RELEASE_TAG" --release-name "$RELEASE_NAME"
+          cargo xtask release-doc-links --check
+      - name: Open or update documentation link promotion PR
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then
+            echo "No documentation version-link changes needed for ${RELEASE_TAG}."
+            exit 0
+          fi
+          branch="release/doc-links-${RELEASE_TAG}"
+          title="docs: point ${RELEASE_TAG} version links to published release"
+          body="Updates documentation version links for [${RELEASE_TAG}](${RELEASE_URL}) per \`AGENTS.md\` Rule 10."
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B "$branch"
+          git add docs/
+          git commit -m "$title" -m "Changelog: ignore"
+          git push --force-with-lease origin "$branch"
+          existing="$(gh pr list --head "$branch" --base "$DEFAULT_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "$title" --body "$body"
+          else
+            gh pr create --head "$branch" --base "$DEFAULT_BRANCH" --title "$title" --body "$body"
+          fi

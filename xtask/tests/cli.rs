@@ -28,6 +28,7 @@ fn unknown_flags_return_exit_code_two() {
         vec!["bench-plot".to_string(), "--bogus".to_string()],
         vec!["bench-gen-plain".to_string(), "--bogus".to_string()],
         vec!["usage-spec".to_string(), "--bogus".to_string()],
+        vec!["release-doc-links".to_string(), "--bogus".to_string()],
     ] {
         assert!(cli::parse_args(argv.clone()).is_err(), "{argv:?}");
         assert_eq!(cli::run(argv.clone()), 2, "{argv:?}");
@@ -86,6 +87,7 @@ fn xtask_dynamic_completion_lists_subcommands() {
         "diag-conformance",
         "report",
         "bench",
+        "release-doc-links",
         "completion",
     ] {
         assert!(text.contains(cmd), "missing `{cmd}` in:\n{text}");

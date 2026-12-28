@@ -8,6 +8,7 @@ use std::{
 use flate2::read::GzDecoder;
 use xtask::{
     dist::{self, DistArgs, sha256_file, sha256_hex},
+    release_doc_links::{self, ReleaseDocLinksArgs},
     release_prep::{self, ReleasePrepArgs, validate_semver},
 };
 use zip::ZipArchive;
@@ -353,4 +354,283 @@ fn read_tar_gz_entries(path: &Path) -> BTreeMap<String, Vec<u8>> {
         offset += blocks * 512;
     }
     entries
+}
+
+fn write_doc_links_fixture(root: &Path) {
+    if let Err(err) = try_write_doc_links_fixture(root) {
+        panic!("failed to write doc-links fixture: {err}");
+    }
+}
+
+fn try_write_doc_links_fixture(root: &Path) -> std::io::Result<()> {
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.package]\nversion = \"0.2.0\"\nrepository = \"https://github.com/java-analyzer/java-analyzer\"\n",
+    )?;
+    fs::create_dir_all(root.join("docs/specs"))?;
+    fs::write(
+        root.join("docs/ROADMAP.md"),
+        r#"# Roadmap
+
+> See **[comparison.md](comparison.md)** (`v0.1` vs. [`v0.2`][v0.2.0]–`v0.6`).
+
+| Milestone | Theme | Specs & Deliverables | Status |
+|-----------|-------|----------------------|--------|
+| **[`v0.1.0`][v0.1.0]** | Core | 0001–0009 | [Released][v0.1.0] |
+| **[`v0.2.0`][v0.2.0]** | Authoring | 0010, 0011 | In Progress ([nightly]) |
+| **`v0.3.0`** | Diagnostics | 0012, 0020B | Planned |
+| **`v0.4.0`** | Ergonomics | 0013 | Planned |
+
+Phase B lands in `v0.3.0`.
+
+```mermaid
+flowchart LR
+    S19["0019 [v0.2.0]"]
+    S12["0012 [v0.3.0]"]
+```
+
+- **Spec 0012** `[v0.3.0]`
+- **Spec 0013** `[v0.4.0]`
+
+[v0.1.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/v0.1.0
+[v0.2.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly
+[nightly]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly
+"#,
+    )?;
+    fs::write(
+        root.join("docs/comparison.md"),
+        r#"# Comparison
+
+> - **Yes ([`v0.1`][v0.1.0])** — Shipped in a tagged GitHub Release (e.g. [`v0.1.0`][v0.1.0]).
+> - **Yes ([`v0.2`][v0.2.0] nightly)** — Landed and verified on `main` for the active milestone ([`v0.2.0`][v0.2.0]), available today in the rolling [`nightly`][nightly] build.
+> - **Planned (`v0.X`)** — Scheduled on the pre-`1.0` [Roadmap](ROADMAP.md) with an assigned specification (unlinked until active or released).
+
+| Capability | `java-analyzer` |
+| :--- | :--- |
+| `workspace/symbol` | **Yes ([`v0.2`][v0.2.0] nightly · Spec 0011)** |
+| `hover` | **Yes ([`v0.1`][v0.1.0]; `-javadoc.jar` in [`v0.2`][v0.2.0] nightly)** |
+| `diagnostics` | Planned (`v0.3` · Spec 0012) |
+| `inlayHint` | Planned (`v0.4` · Spec 0013) |
+
+[v0.1.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/v0.1.0
+[v0.2.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly
+[nightly]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly
+"#,
+    )?;
+    fs::write(
+        root.join("docs/specs/extra.md"),
+        "# Extra\n\nSee [`v0.2.0`][v0.2.0].\n\n[v0.2.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly\n",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn release_doc_links_promotes_release_and_next_milestone_idempotently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_doc_links_fixture(root);
+
+    // Pre-promotion invariants hold.
+    release_doc_links::run_in(
+        root,
+        &ReleaseDocLinksArgs {
+            tag: None,
+            release_name: None,
+            check: true,
+        },
+    )
+    .unwrap();
+
+    let args = ReleaseDocLinksArgs {
+        tag: Some("v0.2.0".to_string()),
+        release_name: Some("v0.2.0 — Authoring Essentials".to_string()),
+        check: false,
+    };
+    let report = release_doc_links::run_in(root, &args).unwrap();
+    assert_eq!(report.updated_files.len(), 3, "{:?}", report.updated_files);
+
+    let roadmap = fs::read_to_string(root.join("docs/ROADMAP.md")).unwrap();
+    assert!(
+        roadmap.contains("| **[`v0.2.0`][v0.2.0]** | Authoring | 0010, 0011 | [Released][v0.2.0] |"),
+        "{roadmap}"
+    );
+    assert!(
+        roadmap.contains(
+            "| **[`v0.3.0`][v0.3.0]** | Diagnostics | 0012, 0020B | In Progress ([nightly]) |"
+        ),
+        "{roadmap}"
+    );
+    assert!(
+        roadmap.contains("| **`v0.4.0`** | Ergonomics | 0013 | Planned |"),
+        "{roadmap}"
+    );
+    assert!(
+        roadmap.contains("Phase B lands in [`v0.3.0`][v0.3.0]."),
+        "{roadmap}"
+    );
+    assert!(
+        roadmap.contains("- **Spec 0012** [`[v0.3.0]`][v0.3.0]"),
+        "{roadmap}"
+    );
+    assert!(roadmap.contains("- **Spec 0013** `[v0.4.0]`"), "{roadmap}");
+    assert!(
+        roadmap.contains("S12[\"0012 [v0.3.0]\"]"),
+        "mermaid block must stay untouched:\n{roadmap}"
+    );
+    assert!(
+        roadmap.contains(
+            "[v0.2.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/v0.2.0 \"v0.2.0 — Authoring Essentials\""
+        ),
+        "{roadmap}"
+    );
+    assert!(
+        roadmap.contains(
+            "[v0.3.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly"
+        ),
+        "{roadmap}"
+    );
+
+    let cmp = fs::read_to_string(root.join("docs/comparison.md")).unwrap();
+    assert!(
+        cmp.contains("> - **Yes ([`v0.2`][v0.2.0])** — Shipped in a tagged GitHub Release (e.g. [`v0.2.0`][v0.2.0])."),
+        "{cmp}"
+    );
+    assert!(
+        cmp.contains("> - **Yes ([`v0.3`][v0.3.0] nightly)** — Landed and verified on `main` for the active milestone ([`v0.3.0`][v0.3.0]), available today in the rolling [`nightly`][nightly] build."),
+        "{cmp}"
+    );
+    assert!(
+        cmp.contains("| `workspace/symbol` | **Yes ([`v0.2`][v0.2.0] · Spec 0011)** |"),
+        "{cmp}"
+    );
+    assert!(
+        cmp.contains("| `hover` | **Yes ([`v0.1`][v0.1.0]; `-javadoc.jar` in [`v0.2`][v0.2.0])** |"),
+        "{cmp}"
+    );
+    assert!(
+        cmp.contains("| `diagnostics` | Planned ([`v0.3`][v0.3.0] · Spec 0012) |"),
+        "{cmp}"
+    );
+    assert!(
+        cmp.contains("| `inlayHint` | Planned (`v0.4` · Spec 0013) |"),
+        "{cmp}"
+    );
+    assert!(
+        cmp.contains(
+            "[v0.2.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/v0.2.0 \"v0.2.0 — Authoring Essentials\""
+        ),
+        "{cmp}"
+    );
+    assert!(
+        cmp.contains(
+            "[v0.3.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/nightly"
+        ),
+        "{cmp}"
+    );
+
+    let extra = fs::read_to_string(root.join("docs/specs/extra.md")).unwrap();
+    assert!(
+        extra.contains(
+            "[v0.2.0]: https://github.com/java-analyzer/java-analyzer/releases/tag/v0.2.0 \"v0.2.0 — Authoring Essentials\""
+        ),
+        "{extra}"
+    );
+
+    // Post-promotion invariants hold.
+    release_doc_links::run_in(
+        root,
+        &ReleaseDocLinksArgs {
+            tag: None,
+            release_name: None,
+            check: true,
+        },
+    )
+    .unwrap();
+
+    // Re-running with the same tag and title is a no-op.
+    let noop = release_doc_links::run_in(root, &args).unwrap();
+    assert!(noop.updated_files.is_empty(), "{:?}", noop.updated_files);
+}
+
+#[test]
+fn release_doc_links_rejects_prerelease_tags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_doc_links_fixture(root);
+
+    for bad in ["nightly", "v0.2.0-rc.1", "0.2.0-rc.2", "invalid"] {
+        let err = release_doc_links::run_in(
+            root,
+            &ReleaseDocLinksArgs {
+                tag: Some(bad.to_string()),
+                release_name: None,
+                check: false,
+            },
+        )
+        .unwrap_err();
+        assert!(!err.is_empty(), "expected error for {bad}");
+    }
+}
+
+#[test]
+fn release_doc_links_check_catches_rule_10_violations() {
+    // 1. Released milestone still pointing to nightly
+    let tmp = tempfile::tempdir().unwrap();
+    write_doc_links_fixture(tmp.path());
+    let roadmap_path = tmp.path().join("docs/ROADMAP.md");
+    let roadmap = fs::read_to_string(&roadmap_path).unwrap();
+    fs::write(
+        &roadmap_path,
+        roadmap.replace("releases/tag/v0.1.0", "releases/tag/nightly"),
+    )
+    .unwrap();
+    let err = release_doc_links::run_in(
+        tmp.path(),
+        &ReleaseDocLinksArgs {
+            check: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("v0.1.0"), "{err}");
+
+    // 2. Planned milestone prematurely linked
+    let tmp = tempfile::tempdir().unwrap();
+    write_doc_links_fixture(tmp.path());
+    let cmp_path = tmp.path().join("docs/comparison.md");
+    let cmp = fs::read_to_string(&cmp_path).unwrap();
+    fs::write(
+        &cmp_path,
+        cmp.replace("Planned (`v0.4`", "Planned ([`v0.4`][v0.4.0]"),
+    )
+    .unwrap();
+    let err = release_doc_links::run_in(
+        tmp.path(),
+        &ReleaseDocLinksArgs {
+            check: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("v0.4.0"), "{err}");
+
+    // 3. Reference link inside mermaid block
+    let tmp = tempfile::tempdir().unwrap();
+    write_doc_links_fixture(tmp.path());
+    let roadmap_path = tmp.path().join("docs/ROADMAP.md");
+    let roadmap = fs::read_to_string(&roadmap_path).unwrap();
+    fs::write(
+        &roadmap_path,
+        roadmap.replace("S19[\"0019 [v0.2.0]\"]", "S19[\"0019 [`v0.2.0`][v0.2.0]\"]"),
+    )
+    .unwrap();
+    let err = release_doc_links::run_in(
+        tmp.path(),
+        &ReleaseDocLinksArgs {
+            check: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("mermaid"), "{err}");
 }

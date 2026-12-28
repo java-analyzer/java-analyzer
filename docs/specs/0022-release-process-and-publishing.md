@@ -110,6 +110,15 @@ Add `cargo xtask release-prep [<VERSION>] [--check]` (`usage-rs`):
   4. `crates/java-analyzer/java-analyzer.usage.kdl` (regenerated so its embedded `version` matches)
 - Release notes are generated dynamically from git history via `git-cliff` (`cliff.toml` / `mise run release-notes`) rather than from a committed `CHANGELOG.md`. During the pre-`1.0.0` climb, `cliff.toml` groups Conventional Commits by capability pillar (`LSP & IDE Capabilities`, `Java Language & Semantic Support`, `Workspace, CLI & Formatter`, `Editor Integrations`, `Conformance & Performance`, `Bug Fixes`), promotes `Highlight:` trailers into `## Milestone Highlights`, renders `Spec:` references, and hides `refactor`/`test`/`ci`/`chore`/`docs` churn and `Changelog: ignore` fixups (see [post-1.0-changelog-transition.md](../plans/post-1.0-changelog-transition.md)).
 
+#### Post-Release Documentation Link Promotion (`cargo xtask release-doc-links`)
+Add `cargo xtask release-doc-links [--tag <vX.Y.Z>] [--release-name <TITLE>] [--check]` (`usage-rs`):
+- Enforces `AGENTS.md` Rule 10 using EOF reference-style links while skipping fenced code and `mermaid` blocks.
+- When promoting a published stable release (`vX.Y.Z` / `X.Y.Z`, rejecting `nightly` and `-rc.N` prereleases):
+  1. Rewrites `[vX.Y.Z]:` EOF reference-link definitions in `docs/ROADMAP.md`, `docs/comparison.md`, and any other `docs/**/*.md` files carrying `[vX.Y.Z]: <repo>/releases/tag/nightly` to `<repo>/releases/tag/vX.Y.Z` (attaching an escaped CommonMark title `"<TITLE>"` when `--release-name` is non-empty and differs from `vX.Y.Z` / `X.Y.Z`).
+  2. Strips ` nightly` qualifiers from shipped `[`vX.Y`][vX.Y.Z] nightly` capability cells in `docs/comparison.md` and updates its Status Legend examples.
+  3. Marks `vX.Y.Z` as `[Released][vX.Y.Z]` in `docs/ROADMAP.md` and promotes the next planned milestone (`vA.B.C`) to `In Progress ([nightly])` with `[vA.B.C]: <repo>/releases/tag/nightly` and linked ``[`vA.B`][vA.B.C]`` / ``[`vA.B.C`][vA.B.C]`` tokens outside fenced code and `mermaid` blocks.
+- In `--check` mode, validates Rule 10 invariants without modifying files: released milestones referenced in docs point to `/releases/tag/vX.Y.Z` (never `nightly`), at most one milestone points to `nightly` and matches the `In Progress` row in `docs/ROADMAP.md`, planned milestones stay unlinked without EOF definitions, and no reference links appear inside `mermaid` blocks.
+
 ---
 
 ### 3. Archive Naming & Layout Contract
@@ -183,6 +192,7 @@ Shipped as a single universal `java-analyzer-<VER>.vsix`:
    - `prepare` checks out full history (`fetch-depth: 0`), verifies manifest synchronization (`cargo xtask release-prep <VER> --check` on `v*` tags), and generates release notes with `git-cliff` (`cliff.toml`, measuring `<latest-v*-tag>..HEAD` and ignoring `nightly`) uploaded as the `release-notes` artifact.
    - Builds the 5 target binaries, runs native smoke tests (`--version`, `completion zsh`), packages archives + `SHA256SUMS`, generates SLSA provenance attestations (`actions/attest-build-provenance`), packages the universal `java-analyzer-<VER>.vsix`, and creates a **Draft GitHub Release** pre-populated with `release-notes.md` for `v*.*.*` tags (while `nightly` publishes automatically as a rolling prerelease).
    - `publish-registries` runs on `release: [published]` (when non-prerelease and tagged `v*`), downloading the `.vsix` from the newly published GitHub Release and publishing to Open VSX and VS Code Marketplace (`OVSX_PAT` / `VSCE_PAT`) only after the maintainer clicks **Publish release**.
+   - `update-doc-links` runs alongside `publish-registries` on `release: [published]` (non-prerelease `v*` tags only, avoiding 404 links during Draft review), invoking `cargo xtask release-doc-links --tag "$RELEASE_TAG" --release-name "$RELEASE_NAME"` and `--check`, then opening/updating PR branch `release/doc-links-<tag>` against the default branch with a `Changelog: ignore` trailer.
 3. **`nightly.yml`** (`schedule: cron '0 3 * * *'` + `workflow_dispatch`):
    - Executes `mise run conformance-report --strict` against OpenJDK + the 12-repo `workspace-corpus`.
    - Uploads `CONFORMANCE.md` and `target/workspace-corpus/*.json` as workflow artifacts, and promotes the rolling `nightly` prerelease via `release.yml` when green.

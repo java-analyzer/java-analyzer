@@ -239,6 +239,16 @@ cmd release-prep help="Synchronize or verify release version strings across work
     flag "-h --help" help="Print help" action=help builtin=#true
     arg "[VERSION]" help="Target SemVer version (`X.Y.Z` or `X.Y.Z-rc.N`); defaults to workspace version in `--check` mode"
 }
+cmd release-doc-links help="Promote documentation version links after a stable release or check Rule 10 invariants" {
+    flag --tag help="Published stable release tag (`vX.Y.Z` or `X.Y.Z`)" {
+        arg <TAG>
+    }
+    flag --release-name help="Optional published GitHub Release title/name" {
+        arg <TITLE>
+    }
+    flag --check help="Verify documentation version-link invariants without modifying files"
+    flag "-h --help" help="Print help" action=help builtin=#true
+}
 cmd dist help="Build a release archive, SHA256SUMS, and BUILD_INFO.json" {
     flag --bin-path help="Path to the compiled java-analyzer binary [target[/<target>]/release/java-analyzer[.exe]]" {
         arg <PATH>

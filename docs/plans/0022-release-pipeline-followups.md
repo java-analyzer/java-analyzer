@@ -10,11 +10,11 @@ Tracked per `AGENTS.md` Rule 5 and paired with [Spec 0022](../specs/0022-release
 
 | Track | Effort | Value | Target Milestone | Recommended Spec Pairing | Primary Architectural Constraint |
 |-------|--------|-------|------------------|--------------------------|----------------------------------|
-| **1. Post-release doc-link promotion PR (`release.yml` + `xtask`)** | `S` | High | `v0.2.0` *(pre-release)* | [Spec 0022](../specs/0022-release-process-and-publishing.md) + [Spec 0019](../specs/0019-github-pages-site-and-documentation.md) | Must fire on `release: [published]` (not tag push, while Draft is 404) & ignore `nightly` / `-rc.N` |
+| ~~**1. Post-release doc-link promotion PR (`release.yml` + `xtask`)**~~ *(Done)* | `S` | High | `v0.2.0` *(pre-release)* | [Spec 0022](../specs/0022-release-process-and-publishing.md) + [Spec 0019](../specs/0019-github-pages-site-and-documentation.md) | Must fire on `release: [published]` (not tag push, while Draft is 404) & ignore `nightly` / `-rc.N` |
 
 ---
 
-## 1. Automated Post-Release Documentation Link Promotion
+## ~~1. Automated Post-Release Documentation Link Promotion~~ *(Done)*
 
 **Effort:** `S` | **Est. Scope:** ~0.5–1 day | **Value:** High | **Target Milestone:** `v0.2.0` *(pre-release)* | **Recommended Pairing:** [Spec 0022](../specs/0022-release-process-and-publishing.md) + [Spec 0023](../specs/0023-dagger-ci-and-release-pipeline.md) + [Spec 0019](../specs/0019-github-pages-site-and-documentation.md)
 

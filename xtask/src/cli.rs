@@ -15,6 +15,7 @@ use crate::{
     conformance::{self, Config, Kind, Source, SourceFilter},
     diag_conformance::{self, DiagConformanceArgs},
     dist::{self, DistArgs},
+    release_doc_links::{self, ReleaseDocLinksArgs},
     release_prep::{self, ReleasePrepArgs},
     report::{self, ReportArgs},
 };
@@ -49,6 +50,8 @@ pub enum XtaskSubcommand {
     BenchGenPlain(GenPlainArgs),
     /// Synchronize or verify release version strings across workspace manifests
     ReleasePrep(ReleasePrepArgs),
+    /// Promote documentation version links after a stable release or check Rule 10 invariants
+    ReleaseDocLinks(ReleaseDocLinksArgs),
     /// Build a release archive, SHA256SUMS, and BUILD_INFO.json
     Dist(DistArgs),
     /// Generate shell completions
@@ -129,6 +132,14 @@ impl usage::Run for ReleasePrepArgs {
 
     fn run(self) -> Self::Output {
         release_prep::run(&self)
+    }
+}
+
+impl usage::Run for ReleaseDocLinksArgs {
+    type Output = i32;
+
+    fn run(self) -> Self::Output {
+        release_doc_links::run(&self)
     }
 }
 
@@ -508,6 +519,7 @@ pub enum Command {
     BenchPlot(BenchPlotArgs),
     BenchGenPlain(GenPlainArgs),
     ReleasePrep(ReleasePrepArgs),
+    ReleaseDocLinks(ReleaseDocLinksArgs),
     Dist(DistArgs),
     Completion(CompletionCmd),
     UsageSpec,
@@ -518,6 +530,7 @@ pub enum Command {
     BenchPlotHelp,
     BenchGenPlainHelp,
     ReleasePrepHelp,
+    ReleaseDocLinksHelp,
     DistHelp,
 }
 
@@ -533,6 +546,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, Str
             Some(XtaskSubcommand::BenchPlot(p)) => Command::BenchPlot(p),
             Some(XtaskSubcommand::BenchGenPlain(g)) => Command::BenchGenPlain(g),
             Some(XtaskSubcommand::ReleasePrep(r)) => Command::ReleasePrep(r),
+            Some(XtaskSubcommand::ReleaseDocLinks(r)) => Command::ReleaseDocLinks(r),
             Some(XtaskSubcommand::Dist(d)) => Command::Dist(d),
             Some(XtaskSubcommand::Completion(c)) => Command::Completion(c),
             Some(XtaskSubcommand::UsageSpec) => Command::UsageSpec,
@@ -545,6 +559,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, Str
             "bench-plot" => Command::BenchPlotHelp,
             "bench-gen-plain" => Command::BenchGenPlainHelp,
             "release-prep" => Command::ReleasePrepHelp,
+            "release-doc-links" => Command::ReleaseDocLinksHelp,
             "dist" => Command::DistHelp,
             _ => Command::Help,
         }),
