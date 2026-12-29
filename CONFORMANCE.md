@@ -1,7 +1,7 @@
 # Java Analyzer Conformance & Verification Report
 
-**Date:** 2026-12-28  
-**Workspace Revision:** `5cd3f8c42bd6fb9328b2b203b0304793bacaa013`  
+**Date:** 2026-12-29  
+**Workspace Revision:** `14317dba4838014933c10e9ae2f79c4b11b3cbf7`  
 **Overall Verdict:** **PASS** — 0 test failures, 0 Clippy warnings, 0 critical findings, and **0 unexpected findings** across **317,095 Java files**.
 
 ---
@@ -135,23 +135,23 @@ Executed across 40 corpora (**296,929 Java files**, **296,891 conforming**).
 
 ## 3. Workspace Structure & Indexing Corpus (`mise run workspace-corpus`)
 
-Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,166 Java files**, **32,555 indexed types**, **0 conflicts**, **14,206 ms** total).
+Executed `java-analyzer inspect --json --show-errors` across 12 repositories (**20,166 Java files**, **32,666 indexed types**, **0 conflicts**, **16,595 ms** total).
 
 | Repository | Build | Release | Modules | Files | Types | Parse Errors | Pkg Mismatches | Conflicts | Time (ms) |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| `commons-lang` | maven | Java 8 | 1 | 664 | 1,361 | 0 | 0 | 0 | 876 |
-| `gson` | maven | Java 8 | 7 | 271 | 748 | 2 | 0 | 0 | 360 |
-| `junit-framework` | gradle | Java 27 | 37 | 1,816 | 3,971 | 0 | 1 | 0 | 924 |
-| `ant-ivy` | ant | Java 8 | 16 | 667 | 865 | 0 | 0 | 0 | 503 |
-| `ant` | ant | Java 8 | 11 | 1,338 | 1,820 | 1 | 0 | 0 | 1,057 |
-| `tomcat` | ant | Java 25 | 6 | 3,384 | 6,180 | 0 | 0 | 0 | 2,910 |
+| `commons-lang` | maven | Java 8 | 1 | 664 | 1,472 | 0 | 0 | 0 | 1,153 |
+| `gson` | maven | Java 8 | 7 | 271 | 748 | 2 | 0 | 0 | 435 |
+| `junit-framework` | gradle | Java 27 | 37 | 1,816 | 3,971 | 0 | 1 | 0 | 1,112 |
+| `ant-ivy` | ant | Java 8 | 16 | 667 | 865 | 0 | 0 | 0 | 659 |
+| `ant` | ant | Java 8 | 11 | 1,338 | 1,820 | 1 | 0 | 0 | 1,169 |
+| `tomcat` | ant | Java 25 | 6 | 3,384 | 6,180 | 0 | 0 | 0 | 3,571 |
 | `bach` | none | Java 27 | 4 | 27 | 32 | 0 | 0 | 0 | 16 |
-| `jbang-catalog` | none | Java 11 | 3 | 14 | 24 | 0 | 0 | 0 | 66 |
-| `checkstyle` | maven | Java 21 | 1 | 3,723 | 5,753 | 0 | 5 | 0 | 1,601 |
-| `jackson-core` | maven | Java 27 | 2 | 418 | 575 | 0 | 0 | 0 | 367 |
-| `error-prone` | maven | Java 27 | 8 | 2,115 | 2,928 | 0 | 120 | 0 | 1,336 |
-| `jfx` | gradle | Java 27 | 59 | 5,729 | 8,298 | 0 | 1 | 0 | 4,190 |
-| **Total** | | | **155** | **20,166** | **32,555** | **3** | **127** | **0** | **14,206** |
+| `jbang-catalog` | none | Java 11 | 3 | 14 | 24 | 0 | 0 | 0 | 22 |
+| `checkstyle` | maven | Java 21 | 1 | 3,723 | 5,753 | 0 | 5 | 0 | 2,015 |
+| `jackson-core` | maven | Java 27 | 2 | 418 | 575 | 0 | 0 | 0 | 556 |
+| `error-prone` | maven | Java 27 | 8 | 2,115 | 2,928 | 0 | 120 | 0 | 1,232 |
+| `jfx` | gradle | Java 27 | 59 | 5,729 | 8,298 | 0 | 1 | 0 | 4,655 |
+| **Total** | | | **155** | **20,166** | **32,666** | **3** | **127** | **0** | **16,595** |
 
 ### Unexpected Findings
 
