@@ -105,6 +105,7 @@ java-analyzer/
 └── .github/workflows/
     ├── ci.yml                   # Single `dagger call ci` job
     ├── nightly.yml              # `check-changes` gate -> `dagger call conformance-report` -> `release.yml`
+    ├── post-release.yml         # `release: [published]` -> `publish-registries` & `update-doc-links`
     └── release.yml              # Dagger for prepare/linux-musl/vscode + native macOS/Windows + attest + publish
 ```
 
@@ -197,7 +198,7 @@ All workspace inputs use `@argument({ defaultPath: "/", ignore: [...] })` exclud
    - `prepare` calls `dagger call release-notes --tag=... export --path=target/release-notes/release-notes.md`.
    - Linux `x86_64-unknown-linux-musl` (`ubuntu-latest`) and `aarch64-unknown-linux-musl` (`ubuntu-24.04-arm`) call `dagger call dist-linux --target=... --tag=... export --path=target/dist`, followed by `actions/attest-build-provenance@v2`.
    - `package-vscode` calls `dagger call package-vscode export --path=editors/vscode/java-analyzer.vsix`, followed by `actions/attest-build-provenance@v2`.
-   - `build-macos` builds both `aarch64-apple-darwin` and `x86_64-apple-darwin` inside a single `macos-latest` job (reusing the native `aarch64` binary for `x86_64` completions to avoid acquiring a second scarce macOS arm64 runner), while `build-windows` builds `x86_64-pc-windows-msvc` on `windows-latest`; `publish` and `publish-registries` remain native GitHub Actions steps.
+   - `build-macos` builds both `aarch64-apple-darwin` and `x86_64-apple-darwin` inside a single `macos-latest` job (reusing the native `aarch64` binary for `x86_64` completions to avoid acquiring a second scarce macOS arm64 runner), while `build-windows` builds `x86_64-pc-windows-msvc` on `windows-latest`; `publish` remains a native GitHub Actions step, while `publish-registries` and `update-doc-links` run in `.github/workflows/post-release.yml` on `release: [published]`.
 
 ---
 

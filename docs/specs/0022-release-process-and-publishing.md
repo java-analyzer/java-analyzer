@@ -29,7 +29,7 @@ This spec defines a reproducible, end-to-end **CI, release engineering, binary p
      - `x86_64-pc-windows-msvc`
    - Bundle each archive with `java-analyzer` (plus `java-fmt` and multicall drop-in links starting in `v0.5.0`), `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`, and pre-generated `bash`/`zsh`/`fish` completion scripts.
    - Publish `SHA256SUMS` and GitHub Artifact Attestations (`actions/attest-build-provenance`).
-   - Create `v*.*.*` releases as **Draft GitHub Releases** pre-populated with the `git-cliff` tag-to-tag changelog (`<latest-v*-tag>..HEAD`, ignoring `nightly`) so maintainers can compose/refine high-level release prose on GitHub before publishing (while `nightly` publishes automatically), and trigger editor registry publishing (`publish-registries`) on `release: [published]`.
+   - Create `v*.*.*` releases as **Draft GitHub Releases** pre-populated with the `git-cliff` tag-to-tag changelog (`<latest-v*-tag>..HEAD`, ignoring `nightly`) so maintainers can compose/refine high-level release prose on GitHub before publishing (while `nightly` publishes automatically), and trigger editor registry publishing (`publish-registries`) and documentation link promotion (`update-doc-links`) in `.github/workflows/post-release.yml` on `release: [published]`.
 4. **Zero-Friction CLI Installation (`v0.1.0` Soft Launch → `v0.2.0` Public Registries):**
    - **`mise` (`v0.1.0`):** Standard asset naming enables immediate `mise use -g github:java-analyzer/java-analyzer` with zero external registry PR.
    - **`cargo-binstall` (`v0.1.0`):** Add `[package.metadata.binstall]` to `crates/java-analyzer/Cargo.toml` pointing at `https://github.com/java-analyzer/java-analyzer/releases/download/...`.
@@ -188,12 +188,14 @@ Shipped as a single universal `java-analyzer-<VER>.vsix`:
 
 1. **`ci.yml`** (`pull_request`, `push` to `main`):
    - Runs `cargo xtask release-prep --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets`, `cd editors/zed && cargo test`, and `cd editors/vscode && npm ci && npm run compile`.
-2. **`release.yml`** (`push` tags `v*.*.*`, `release: [published]`, plus reusable `workflow_call` for `nightly`):
+2. **`release.yml`** (`push` tags `v*.*.*`, `workflow_dispatch`, plus reusable `workflow_call` for `nightly`):
    - `prepare` checks out full history (`fetch-depth: 0`), verifies manifest synchronization (`cargo xtask release-prep <VER> --check` on `v*` tags), and generates release notes with `git-cliff` (`cliff.toml`, measuring `<latest-v*-tag>..HEAD` and ignoring `nightly`) uploaded as the `release-notes` artifact.
    - Builds the 5 target binaries, runs native smoke tests (`--version`, `completion zsh`), packages archives + `SHA256SUMS`, generates SLSA provenance attestations (`actions/attest-build-provenance`), packages the universal `java-analyzer-<VER>.vsix`, and creates a **Draft GitHub Release** pre-populated with `release-notes.md` for `v*.*.*` tags (while `nightly` publishes automatically as a rolling prerelease).
+3. **`post-release.yml`** (`release: [published]`):
    - `publish-registries` runs on `release: [published]` (when non-prerelease and tagged `v*`), downloading the `.vsix` from the newly published GitHub Release and publishing to Open VSX and VS Code Marketplace (`OVSX_PAT` / `VSCE_PAT`) only after the maintainer clicks **Publish release**.
    - `update-doc-links` runs alongside `publish-registries` on `release: [published]` (non-prerelease `v*` tags only, avoiding 404 links during Draft review), invoking `cargo xtask release-doc-links --tag "$RELEASE_TAG" --release-name "$RELEASE_NAME"` and `--check`, then opening/updating PR branch `release/doc-links-<tag>` against the default branch with a `Changelog: ignore` trailer.
-3. **`nightly.yml`** (`schedule: cron '0 3 * * *'` + `workflow_dispatch`):
+   - Kept separate from `release.yml` so `nightly.yml` can call `release.yml` via `workflow_call` without granting `pull-requests: write`.
+4. **`nightly.yml`** (`schedule: cron '0 3 * * *'` + `workflow_dispatch`):
    - Executes `mise run conformance-report --strict` against OpenJDK + the 12-repo `workspace-corpus`.
    - Uploads `CONFORMANCE.md` and `target/workspace-corpus/*.json` as workflow artifacts, and promotes the rolling `nightly` prerelease via `release.yml` when green.
 
@@ -211,6 +213,6 @@ Automated CI and nightly conformance are necessary but not sufficient to cut a v
 ## Verification & Acceptance Criteria (When Implemented)
 
 1. `cargo xtask release-prep --check` passes in CI and unit tests verify version synchronization across `Cargo.toml`, `package.json`, `extension.toml`, and `java-analyzer.usage.kdl`.
-2. `.github/workflows/{ci,release,nightly}.yml` pass YAML validation (`yq '.' .github/workflows/*.yml > /dev/null`).
+2. `.github/workflows/{ci,release,post-release,nightly}.yml` pass YAML validation (`yq '.' .github/workflows/*.yml > /dev/null`).
 3. Local archive packaging command (`cargo xtask dist` / `mise run dist`) builds a complete host archive, smoke-tests the unpacked binary and completions, and emits valid `SHA256SUMS` (`AGENTS.md` Rule 7).
 4. `editors/zed` unit tests verify asset selection & fallback order; `editors/vscode` unit tests verify platform-to-asset mapping, SHA-256 verification, and version comparison logic.
