@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+reviews:
+  # Show applied and skipped code guidelines in PR review walkthroughs.
+  review_details: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    # AGENTS.md and .agents/skills/<name>/SKILL.md are auto-discovered.
+    # Map the companion skill reference files explicitly to Rust sources.
+    filePatterns:
+      - files: ".agents/skills/ms-rust-guidelines/*_guidelines.md"
+        applyTo: "**/*.rs"
+      - files: ".agents/skills/rust-best-practices/references/*.md"
+        applyTo: "**/*.rs"
+      - files: ".agents/skills/rust-2024-idioms/rules/*.md"
+        applyTo: "**/*.rs"
